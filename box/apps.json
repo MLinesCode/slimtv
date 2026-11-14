@@ -1,0 +1,46 @@
+{
+  "_comentario": "Apps de SlimBox. 'url' abre una página en el navegador de la caja; 'cmd' abre un programa (solo aparece si está instalado). 'ua' cambia el agente de usuario solo para esa app. Copia este archivo a ~/.config/slimbox/apps.json para editarlo sin tocar el repo.",
+  "apps": [
+    {
+      "id": "youtube",
+      "label": "YouTube",
+      "color": "#F2F2F2",
+      "text": "#FF0033",
+      "url": "https://www.youtube.com/tv",
+      "ua": "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36"
+    },
+    {
+      "id": "plutotv",
+      "label": "Pluto TV",
+      "color": "#1A1A1A",
+      "text": "#FFF200",
+      "url": "https://pluto.tv/latam/live-tv"
+    },
+    {
+      "id": "netflix",
+      "label": "Netflix",
+      "color": "#000000",
+      "text": "#E50914",
+      "url": "https://www.netflix.com/browse"
+    },
+    {
+      "id": "spotify",
+      "label": "Spotify",
+      "color": "#121212",
+      "text": "#1ED760",
+      "url": "https://open.spotify.com"
+    },
+    {
+      "id": "twitch",
+      "label": "Twitch",
+      "color": "#9146FF",
+      "url": "https://www.twitch.tv"
+    },
+    {
+      "id": "kodi",
+      "label": "Kodi",
+      "color": "#17B2E7",
+      "cmd": ["kodi", "--windowing=wayland"]
+    }
+  ]
+}

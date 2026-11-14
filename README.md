@@ -254,6 +254,10 @@ Los colores de los paisajes están en `SCENES`, dentro de [`WallpaperView.java`]
 
 Android TV / Google TV **8.0 o superior**. No aplica a Samsung (Tizen), LG (webOS) ni Fire TV.
 
+**¿Tu TV no es Android, es muy vieja o es de tubo?** Hay dos caminos: un stick Google TV certificado
+(SlimTV corre tal cual) o **[SlimBox](box/)**, un experimento que convierte una Raspberry Pi en la caja que
+procesa y se conecta a internet, con el mismo control desde el celular y salida para TVs de tubo.
+
 | Modelo | Android | RAM | Estado |
 |---|---|---|---|
 | Hisense HiSmart 2K ATV4 | 11 | 903 MB | ✅ Probado · [detalles](examples/hisense-2k-atv4/) |
