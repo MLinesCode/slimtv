@@ -53,21 +53,16 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Pantalla de inicio de SlimTV. Toda la UI se construye en código (sin layouts, sin AndroidX).
@@ -83,7 +78,6 @@ public class MainActivity extends Activity {
     private static final int CARD_H_DP = 119;
     private static final int TRACK_W_DP = 150;
     private static final long USAGE_WINDOW_MS = 60L * 24 * 60 * 60 * 1000;
-    private static final Locale ES = new Locale("es", "MX");
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -91,12 +85,11 @@ public class MainActivity extends Activity {
         String pkg, label;
         ComponentName component;
         Drawable banner, icon;
-        Integer glow;
+        int glow;
         long lastUsed;
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService bg = Executors.newSingleThreadExecutor();
     private SharedPreferences launches, layout;
 
     // Menú de cada app (OK sostenido)
@@ -106,6 +99,8 @@ public class MainActivity extends Activity {
     private View menuAnchor, heroView;
 
     private WallpaperView wallpaper;
+    /** Todo lo que está detrás de "Todas las apps": se apaga mientras esa pantalla lo tapa. */
+    private FrameLayout home;
     // El color de la app tiñe el vidrio de la barra. Un brillo radial grande detrás costaba
     // ~15 ms por cuadro en una Hisense 2K ATV4 (bajaba a ~45 fps), así que no se usa.
     private GlassDrawable shelfGlass;
@@ -135,6 +130,9 @@ public class MainActivity extends Activity {
     private View cardProgress;
     private FrameLayout cardTrack;
     private int cardAccent = Color.WHITE;
+    private int cardStyle; // último acento y estado de foco dibujados
+    private boolean cardShown;
+    private float titleY;
 
     // Vincular un celular (control remoto): código QR + código de 6 dígitos
     private Remote remote;
@@ -142,28 +140,35 @@ public class MainActivity extends Activity {
     private ImageView pairQr;
     private TextView pairTitle, pairStep, pairUrl, pairCode, pairFoot;
     private long pairUntil;
-    private boolean resumed;
+    private boolean pairOpen, overlayOpen, resumed;
     /** Atrás oculta el código que se abrió solo; no vuelve hasta que la TV se reinicie. */
     private static boolean autoPairDismissed;
 
     private Shelf rowScroll;
     private LinearLayout row;
     private FrameLayout overlay;
-    private ScrollView gridScroll;
+    private Grid gridScroll;
     private GridLayout grid;
 
     private final Map<String, App> apps = new LinkedHashMap<>();
     private final Map<String, View> rowTiles = new HashMap<>();
     private Map<String, NowPlaying.Program> programs = new HashMap<>();
     private List<String> rowOrder = new ArrayList<>();
+    private Map<String, Long> lastUse = new HashMap<>();
     private String focusedPkg;
     private boolean appsDirty = true;
 
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            // Actualizar una app manda varios avisos seguidos: se recarga una sola vez.
             appsDirty = true;
-            if (hasWindowFocus()) loadApps();
+            handler.removeCallbacks(reload);
+            handler.postDelayed(reload, 500);
         }
+    };
+
+    private final Runnable reload = () -> {
+        if (appsDirty && resumed) loadApps();
     };
 
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
@@ -180,12 +185,13 @@ public class MainActivity extends Activity {
     };
 
     private final Runnable showFocused = this::bindHero;
+    private final Runnable closePairLater = this::closePair;
 
     // Lo que se cambia desde el celular (fijadas, ocultas, saludo) se aplica al momento.
     private final SharedPreferences.OnSharedPreferenceChangeListener layoutListener = (sp, key) ->
             handler.post(() -> {
                 if ("greet".equals(key)) updateClock();
-                else if ("pinned".equals(key) || "excluded".equals(key)) reorder();
+                else if ("pinned".equals(key) || "excluded".equals(key)) applyOrder();
             });
 
     private final Runnable pairTick = new Runnable() {
@@ -194,7 +200,7 @@ public class MainActivity extends Activity {
             if (left <= 0) { newPairCode(); left = pairUntil - SystemClock.elapsedRealtime(); }
             long s = (left + 999) / 1000;
             int n = remote.pairedCount();
-            pairFoot.setText(String.format(ES, "El código cambia en %d:%02d", s / 60, s % 60)
+            pairFoot.setText(String.format(Util.ES, "El código cambia en %d:%02d", s / 60, s % 60)
                     + (n == 0 ? "" : n == 1 ? "  ·  1 celular vinculado" : "  ·  " + n + " celulares vinculados"));
             handler.postDelayed(this, 1000);
         }
@@ -215,26 +221,26 @@ public class MainActivity extends Activity {
         layout = getSharedPreferences("layout", MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
-        wallpaper = new WallpaperView(this);
+        wallpaper = new WallpaperView(this,
+                new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0x66000000, 0x00000000, 0x22000000, 0xAA000000}),
+                new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{0x88000000, 0x22000000, 0x00000000}));
         root.addView(wallpaper, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        View shade = new View(this);
-        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x66000000, 0x00000000, 0x22000000, 0xAA000000}));
-        root.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
-        View side = new View(this);
-        side.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0x88000000, 0x22000000, 0x00000000}));
-        root.addView(side, new FrameLayout.LayoutParams(MATCH, MATCH));
-
-        root.addView(buildTop(), new FrameLayout.LayoutParams(MATCH, MATCH));
+        home = new FrameLayout(this);
+        // Hasta que estén las apps no hay foco: si no, parpadea en los botones de arriba al arrancar.
+        home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        home.addView(buildTop(), new FrameLayout.LayoutParams(MATCH, MATCH));
         heroView = buildHero();
-        root.addView(heroView, heroParams());
-        root.addView(buildShelf(), shelfParams());
+        home.addView(heroView, heroParams());
+        home.addView(buildShelf(), shelfParams());
+        root.addView(home, new FrameLayout.LayoutParams(MATCH, MATCH));
         root.addView(buildOverlay(), new FrameLayout.LayoutParams(MATCH, MATCH));
         root.addView(buildMenu(), new FrameLayout.LayoutParams(dp(270), WRAP, Gravity.TOP | Gravity.START));
         root.addView(buildPair(), new FrameLayout.LayoutParams(MATCH, MATCH));
         setContentView(root);
+        getWindow().setBackgroundDrawable(null); // el paisaje ya cubre todo: sin negro debajo
         remote = Remote.start(this);
         layout.registerOnSharedPreferenceChangeListener(layoutListener);
 
@@ -245,7 +251,8 @@ public class MainActivity extends Activity {
         f.addAction(Intent.ACTION_PACKAGE_REPLACED);
         f.addDataScheme("package");
         registerReceiver(packageReceiver, f);
-        NowPlaying.onChange = () -> handler.post(this::refreshPrograms);
+        // Con otra app en pantalla no hace falta: onResume lo vuelve a leer.
+        NowPlaying.onChange = () -> handler.post(() -> { if (resumed) refreshPrograms(); });
         MediaWatcher.onConnected = () -> {
             if (msm == null && hasWindowFocus()) startMusic();
         };
@@ -328,7 +335,7 @@ public class MainActivity extends Activity {
         playerButtons.addView(mediaButton(R.drawable.ic_skip_previous, c -> c.getTransportControls().skipToPrevious()));
         playButton = mediaButton(R.drawable.ic_play, c -> {
             PlaybackState st = c.getPlaybackState();
-            if (st != null && st.getState() == PlaybackState.STATE_PLAYING) c.getTransportControls().pause();
+            if (Util.isPlaying(st)) c.getTransportControls().pause();
             else c.getTransportControls().play();
         });
         playerButtons.addView(playButton);
@@ -379,7 +386,8 @@ public class MainActivity extends Activity {
         appMeta.setAlpha(0.75f);
         appMeta.setPadding(dp(1), dp(4), 0, dp(14));
         titleBlock.addView(appMeta);
-        titleBlock.setTranslationY(CARD_H_DP * getResources().getDisplayMetrics().density);
+        titleY = dp(CARD_H_DP);
+        titleBlock.setTranslationY(titleY);
         hero.addView(titleBlock);
 
         // Tarjeta "Seguías viendo". Al seleccionarla no crece (se cortaría y el vidrio se desfasaría):
@@ -475,7 +483,6 @@ public class MainActivity extends Activity {
         rowScroll = new Shelf(this, dp(26));
         rowScroll.setHorizontalScrollBarEnabled(false);
         rowScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        rowScroll.setSmoothScrollingEnabled(true);
         row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -496,7 +503,7 @@ public class MainActivity extends Activity {
     private View buildOverlay() {
         overlay = new FrameLayout(this);
         overlay.setBackground(new GlassDrawable(overlay, wallpaper, 0, 0x8C0A0A12, 0));
-        overlay.setVisibility(View.GONE);
+        overlay.setVisibility(View.INVISIBLE); // no GONE: así ya está medida y abre sin tirón
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -505,7 +512,7 @@ public class MainActivity extends Activity {
         title.setPadding(dp(48), dp(36), 0, dp(16));
         col.addView(title);
 
-        gridScroll = new ScrollView(this);
+        gridScroll = new Grid(this, dp(20));
         gridScroll.setVerticalScrollBarEnabled(false);
         gridScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         grid = new GridLayout(this);
@@ -543,10 +550,18 @@ public class MainActivity extends Activity {
         stopMusic();
         closePair();
         if (menu.getVisibility() != View.GONE) {
+            menu.animate().cancel();
             menu.setVisibility(View.GONE);
+            heroView.animate().cancel();
             heroView.setAlpha(1f);
             menuAnchor = null;
         }
+    }
+
+    /** Ya nadie ve el inicio: se ordena ahora la barra para que al volver no se mueva a la vista. */
+    @Override protected void onStop() {
+        super.onStop();
+        reorder();
     }
 
     @Override protected void onDestroy() {
@@ -556,7 +571,7 @@ public class MainActivity extends Activity {
         layout.unregisterOnSharedPreferenceChangeListener(layoutListener);
         unregisterReceiver(packageReceiver);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
-        bg.shutdownNow();
+        handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -577,7 +592,7 @@ public class MainActivity extends Activity {
         int k = e.getKeyCode();
         View f = getCurrentFocus();
 
-        if (pairPanel.getVisibility() == View.VISIBLE) {
+        if (pairOpen) {
             if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
                 autoPairDismissed = true;
                 closePair();
@@ -594,7 +609,7 @@ public class MainActivity extends Activity {
             return super.dispatchKeyEvent(e);
         }
 
-        if (overlay.getVisibility() == View.VISIBLE) {
+        if (overlayOpen) {
             boolean firstRow = f != null && f.getParent() == grid && grid.indexOfChild(f) < gridColumns;
             if (k == KeyEvent.KEYCODE_BACK || (k == KeyEvent.KEYCODE_DPAD_UP && firstRow)) {
                 closeOverlay(true);
@@ -630,7 +645,7 @@ public class MainActivity extends Activity {
         switch (l) {
             case 0: return actions.getChildAt(actions.getChildCount() - 1).requestFocus();
             case 1: return player.getVisibility() == View.VISIBLE && playButton.requestFocus();
-            case 2: return card.getVisibility() == View.VISIBLE && card.requestFocus();
+            case 2: return cardShown && card.requestFocus();
             default: focusPkg(focusedPkg); return true;
         }
     }
@@ -639,7 +654,7 @@ public class MainActivity extends Activity {
         View t = row.getChildAt(i);
         if (t == null) return;
         t.requestFocus();
-        rowScroll.smoothScrollTo(0, 0);
+        rowScroll.glide.to(0);
     }
 
     private void focusPkg(String pkg) {
@@ -649,25 +664,40 @@ public class MainActivity extends Activity {
     }
 
     private void openOverlay() {
-        if (grid.getChildCount() == 0) return;
-        overlay.setVisibility(View.VISIBLE);
-        overlay.setAlpha(0f);
-        overlay.setTranslationY(dp(28));
+        if (overlayOpen || grid.getChildCount() == 0) return;
+        overlayOpen = true;
+        if (overlay.getVisibility() != View.VISIBLE) { // si se estaba cerrando, sigue desde donde va
+            overlay.setVisibility(View.VISIBLE);
+            overlay.setAlpha(0f);
+            overlay.setTranslationY(dp(28));
+        }
         overlay.animate().alpha(1f).translationY(0).setDuration(240)
-                .setInterpolator(new DecelerateInterpolator(1.6f)).withLayer().start();
+                .setInterpolator(new DecelerateInterpolator(1.6f)).withLayer()
+                .withEndAction(() -> { if (overlayOpen) showHome(false); }).start();
+        gridScroll.glide.stop();
         gridScroll.scrollTo(0, 0);
         grid.getChildAt(0).requestFocus();
     }
 
     private void closeOverlay(boolean animate) {
-        if (overlay.getVisibility() != View.VISIBLE) return;
+        if (!overlayOpen) return;
+        overlayOpen = false;
+        showHome(true);
         if (!animate) {
-            overlay.setVisibility(View.GONE);
+            overlay.animate().cancel();
+            overlay.setVisibility(View.INVISIBLE);
             return;
         }
         overlay.animate().alpha(0f).translationY(dp(20)).setDuration(180).withLayer()
-                .withEndAction(() -> overlay.setVisibility(View.GONE)).start();
+                .withEndAction(() -> overlay.setVisibility(View.INVISIBLE)).start();
         focusPkg(focusedPkg);
+    }
+
+    /** El fondo de "Todas las apps" es opaco: lo de atrás no se ve, así que no se dibuja. */
+    private void showHome(boolean show) {
+        int v = show ? View.VISIBLE : View.INVISIBLE;
+        wallpaper.setVisibility(v);
+        home.setVisibility(v);
     }
 
     // ---------- Vincular un celular ----------
@@ -726,7 +756,7 @@ public class MainActivity extends Activity {
      * (o recuperarlo tras revocar todos) aunque no haya control físico, solo el botón de encendido.
      */
     private void autoPair() {
-        if (!resumed || autoPairDismissed || pairPanel.getVisibility() == View.VISIBLE) return;
+        if (!resumed || autoPairDismissed || pairOpen) return;
         if (remote.pairedCount() > 0 || remote.address() == null) return;
         openPair();
     }
@@ -740,8 +770,12 @@ public class MainActivity extends Activity {
         pairStep.setText("Apunta la cámara del iPhone a este código.\n¿Prefieres escribirlo? Entra a");
         pairCode.setVisibility(View.VISIBLE);
         pairUrl.setVisibility(View.VISIBLE);
+        pairQr.animate().cancel();
         pairQr.setAlpha(1f);
+        handler.removeCallbacks(closePairLater);
+        pairOpen = true;
         newPairCode();
+        if (!pairOpen) return; // la red se cayó justo ahora
         Remote.onPaired = name -> handler.post(() -> onPaired(name));
         pairPanel.setVisibility(View.VISIBLE);
         pairPanel.setAlpha(0f);
@@ -763,7 +797,7 @@ public class MainActivity extends Activity {
     }
 
     private void onPaired(String name) {
-        if (pairPanel.getVisibility() != View.VISIBLE) return;
+        if (!pairOpen) return;
         handler.removeCallbacks(pairTick);
         pairTitle.setText(name + " ya es tu control");
         pairStep.setText("Si la TV pregunta «¿Permitir la depuración?», marca\n«Permitir siempre» y acepta: así funcionan las\nflechas y el teclado desde el celular.");
@@ -771,12 +805,14 @@ public class MainActivity extends Activity {
         pairUrl.setVisibility(View.GONE);
         pairFoot.setText("");
         pairQr.animate().alpha(0.15f).setDuration(300).start();
-        handler.postDelayed(this::closePair, 6000);
+        handler.postDelayed(closePairLater, 6000);
     }
 
     private void closePair() {
-        if (pairPanel == null || pairPanel.getVisibility() != View.VISIBLE) return;
+        if (!pairOpen) return;
+        pairOpen = false;
         handler.removeCallbacks(pairTick);
+        handler.removeCallbacks(closePairLater);
         Remote.onPaired = null;
         remote.cancelPairing();
         pairPanel.animate().alpha(0f).setDuration(160).withLayer()
@@ -800,45 +836,77 @@ public class MainActivity extends Activity {
 
     // ---------- Apps y orden ----------
 
+    /** Leer nombres y banners abre los recursos de cada app instalada: fuera del hilo de la interfaz. */
     private void loadApps() {
         appsDirty = false;
+        Util.io(() -> {
+            List<App> list = queryApps();
+            Map<String, Long> use = recentUse();
+            handler.post(() -> { if (!isDestroyed()) showApps(list, use); });
+        });
+    }
+
+    private List<App> queryApps() {
         PackageManager pm = getPackageManager();
         Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        apps.clear();
-        rowTiles.clear();
+        Map<String, App> found = new HashMap<>();
         for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
             ActivityInfo ai = ri.activityInfo;
-            if (hidden.contains(ai.packageName) || apps.containsKey(ai.packageName)) continue;
+            if (hidden.contains(ai.packageName) || found.containsKey(ai.packageName)) continue;
             App a = new App();
             a.pkg = ai.packageName;
             a.label = String.valueOf(ri.loadLabel(pm));
             a.banner = ai.loadBanner(pm);
             if (a.banner == null) a.banner = ai.applicationInfo.loadBanner(pm);
             if (a.banner == null) a.icon = ri.loadIcon(pm);
+            a.glow = glowColor(a.banner != null ? a.banner : a.icon);
             a.component = new ComponentName(ai.packageName, ai.name);
-            apps.put(a.pkg, a);
+            found.put(a.pkg, a);
         }
-
-        List<App> all = new ArrayList<>(apps.values());
+        List<App> all = new ArrayList<>(found.values());
         Collections.sort(all, (x, y) -> x.label.compareToIgnoreCase(y.label));
+        return all;
+    }
+
+    private void showApps(List<App> all, Map<String, Long> use) {
+        View f = getCurrentFocus();
+        boolean gridFocused = f != null && f.getParent() == grid;
+        int gridIndex = gridFocused ? grid.indexOfChild(f) : 0;
+        home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        apps.clear();
+        rowTiles.clear();
         grid.removeAllViews();
         for (App a : all) {
+            apps.put(a.pkg, a);
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
             lp.width = dp(132);
             lp.height = dp(74);
             lp.setMargins(dp(7), dp(7), dp(7), dp(7));
             grid.addView(tile(a, false), lp);
         }
+        if (gridFocused && !all.isEmpty()) grid.getChildAt(Math.min(gridIndex, all.size() - 1)).requestFocus();
         rowOrder = Collections.emptyList();
-        reorder();
+        lastUse = use;
+        applyOrder();
+    }
+
+    /** Vuelve a leer el uso reciente (consulta lenta: 60 días de estadísticas) y ordena la fila. */
+    private void reorder() {
+        Util.io(() -> {
+            Map<String, Long> use = recentUse();
+            handler.post(() -> {
+                if (isDestroyed()) return;
+                lastUse = use;
+                applyOrder();
+            });
+        });
     }
 
     /** Ordena la fila por uso reciente; solo la reconstruye si el orden cambió. */
-    private void reorder() {
-        Map<String, Long> used = recentUse();
+    private void applyOrder() {
         List<App> list = new ArrayList<>(apps.values());
         for (App a : list) {
-            Long t = used.get(a.pkg);
+            Long t = lastUse.get(a.pkg);
             a.lastUsed = t == null ? 0 : t;
         }
         final List<String> fav = favorites;
@@ -856,7 +924,7 @@ public class MainActivity extends Activity {
         List<String> order = new ArrayList<>();
         for (int i = 0; i < Math.min(rowMax, list.size()); i++) order.add(list.get(i).pkg);
         if (order.equals(rowOrder) && row.getChildCount() > 0) {
-            if (getCurrentFocus() == null) focusRow(0);
+            if (getCurrentFocus() == null && !overlayOpen) focusRow(0);
             bindHero();
             return;
         }
@@ -879,7 +947,7 @@ public class MainActivity extends Activity {
             row.addView(allAppsTile(), lp);
         }
         row.post(() -> {
-            if (overlay.getVisibility() != View.VISIBLE) focusRow(0);
+            if (!overlayOpen && menu.getVisibility() != View.VISIBLE) focusRow(0);
         });
     }
 
@@ -906,9 +974,10 @@ public class MainActivity extends Activity {
     }
 
     private void refreshPrograms() {
-        bg.execute(() -> {
+        Util.io(() -> {
             Map<String, NowPlaying.Program> p = NowPlaying.load(this);
             handler.post(() -> {
+                if (isDestroyed()) return;
                 programs = p;
                 bindHero();
             });
@@ -940,7 +1009,7 @@ public class MainActivity extends Activity {
 
     private void showMenu(final App a, View anchor, boolean fromGrid) {
         menuAnchor = anchor;
-        menuTitle.setText(a.label.toUpperCase(ES));
+        menuTitle.setText(a.label.toUpperCase(Util.ES));
         menuItems.removeAllViews();
         final boolean isPinned = pinned().contains(a.pkg);
         final boolean isExcluded = layout.getStringSet("excluded", Collections.emptySet()).contains(a.pkg);
@@ -968,6 +1037,7 @@ public class MainActivity extends Activity {
         menu.setVisibility(View.INVISIBLE);
         menu.setAlpha(0f);
         menu.post(() -> {
+            if (menu.getVisibility() != View.INVISIBLE) return; // el inicio se pausó mientras tanto
             int[] loc = new int[2];
             anchor.getLocationInWindow(loc);
             View root = (View) menu.getParent();
@@ -1019,7 +1089,8 @@ public class MainActivity extends Activity {
         menu.setVisibility(View.GONE);
         heroView.animate().alpha(1f).setDuration(160).start();
         if (menuAnchor != null && menuAnchor.isAttachedToWindow()) menuAnchor.requestFocus();
-        else if (overlay.getVisibility() != View.VISIBLE) focusRow(0);
+        else if (!overlayOpen) focusRow(0);
+        else if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
         menuAnchor = null;
     }
 
@@ -1036,7 +1107,7 @@ public class MainActivity extends Activity {
         if (pin) list.add(pkg);
         layout.edit().putString("pinned", TextUtils.join(",", list)).apply();
         if (pin) toggleExcludedQuiet(pkg, false);
-        reorder();
+        applyOrder();
     }
 
     private void toggleExcluded(String pkg, boolean exclude) {
@@ -1045,7 +1116,7 @@ public class MainActivity extends Activity {
             List<String> list = pinned();
             if (list.remove(pkg)) layout.edit().putString("pinned", TextUtils.join(",", list)).apply();
         }
-        reorder();
+        applyOrder();
     }
 
     private void toggleExcludedQuiet(String pkg, boolean exclude) {
@@ -1123,14 +1194,13 @@ public class MainActivity extends Activity {
             return;
         }
         MediaMetadata m = pick.getMetadata();
-        String title = metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
-        String artist = metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
+        String title = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
+        String artist = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
                 MediaMetadata.METADATA_KEY_ALBUM);
-        playerTitle.setText(title != null ? title : "");
-        playerArtist.setText(artist != null ? artist : "");
+        set(playerTitle, title != null ? title : "");
+        set(playerArtist, artist != null ? artist : "");
         playerArtist.setVisibility(TextUtils.isEmpty(artist) ? View.GONE : View.VISIBLE);
-        boolean playing = pick.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
-        playButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        playButton.setImageResource(Util.isPlaying(pick.getPlaybackState()) ? R.drawable.ic_pause : R.drawable.ic_play);
         bindPlayerArt(pick.getPackageName(), m, title);
 
         if (player.getVisibility() != View.VISIBLE || player.getAlpha() < 1f) {
@@ -1141,11 +1211,8 @@ public class MainActivity extends Activity {
     }
 
     private void bindPlayerArt(String pkg, MediaMetadata m, String title) {
-        Bitmap b = null;
-        for (String k : new String[]{MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART,
-                MediaMetadata.METADATA_KEY_DISPLAY_ICON}) {
-            if ((b = m.getBitmap(k)) != null) break;
-        }
+        Bitmap b = Util.metaBitmap(m, MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART,
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON);
         // La clave incluye la imagen: Spotify manda la carátula nueva después del título nuevo.
         final String key = pkg + "|" + title + "|" + (b != null ? NowPlaying.fingerprint(b) : "");
         if (key.equals(playerArtKey)) return;
@@ -1157,30 +1224,22 @@ public class MainActivity extends Activity {
             return;
         }
         App a = apps.get(pkg);
-        playerArt.setImageDrawable(a == null ? null : copy(a.icon != null ? a.icon : a.banner));
-        final String uri = metaText(m, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI,
+        playerArt.setImageDrawable(a == null ? null : Util.copy(a.icon != null ? a.icon : a.banner));
+        final String uri = Util.metaText(m, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI,
                 MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
         if (uri == null) return;
         final int w = dp(44);
-        bg.execute(() -> {
+        Util.io(() -> {
             Bitmap art = NowPlaying.loadPoster(this, uri, w);
             if (art != null) handler.post(() -> { if (key.equals(playerArtKey)) playerArt.setImageBitmap(art); });
         });
-    }
-
-    private static String metaText(MediaMetadata m, String... keys) {
-        for (String k : keys) {
-            CharSequence v = m.getText(k);
-            if (!TextUtils.isEmpty(v)) return v.toString().trim();
-        }
-        return null;
     }
 
     // ---------- Información de la app seleccionada ----------
 
     private void onTileFocused(App a) {
         focusedPkg = a.pkg;
-        appName.setText(a.label);
+        set(appName, a.label);
         moveGlow(a);
         handler.removeCallbacks(showFocused);
         handler.postDelayed(showFocused, 140);
@@ -1189,19 +1248,18 @@ public class MainActivity extends Activity {
     private void bindHero() {
         App a = focusedPkg == null ? null : apps.get(focusedPkg);
         if (a == null) return;
-        appName.setText(a.label);
+        set(appName, a.label);
         NowPlaying.Program p = programs.get(a.pkg);
         if (p == null) {
-            appMeta.setText(a.lastUsed > 0 ? "Abierta " + ago(a.lastUsed) : "Pulsa OK para abrir");
+            set(appMeta, a.lastUsed > 0 ? "Abierta " + ago(a.lastUsed) : "Pulsa OK para abrir");
             hideCard();
             return;
         }
-        appMeta.setText(p.engaged > 0 ? "Visto " + ago(p.engaged) : a.lastUsed > 0 ? "Abierta " + ago(a.lastUsed) : "");
-        if (a.glow == null) a.glow = glowColor(a.banner != null ? a.banner : a.icon);
+        set(appMeta, p.engaged > 0 ? "Visto " + ago(p.engaged) : a.lastUsed > 0 ? "Abierta " + ago(a.lastUsed) : "");
         cardAccent = a.glow;
         styleCard(card.hasFocus());
         boolean isMusic = music.contains(p.pkg);
-        cardKicker.setText(isMusic ? "LO ÚLTIMO QUE ESCUCHASTE" : "SEGUÍAS VIENDO");
+        set(cardKicker, isMusic ? "LO ÚLTIMO QUE ESCUCHASTE" : "SEGUÍAS VIENDO");
         // Música: portada cuadrada de álbum; video: 16:9. El ancho total de la tarjeta no cambia.
         int artW = dp(isMusic ? 99 : 176);
         if (cardArtBox.getLayoutParams().width != artW) {
@@ -1209,41 +1267,45 @@ public class MainActivity extends Activity {
             cardText.getLayoutParams().width = dp(300 + 176) - artW;
             cardArtBox.requestLayout();
         }
-        cardTitle.setText(p.title);
-        cardSub.setText(p.subtitle);
+        set(cardTitle, p.title);
+        set(cardSub, p.subtitle);
         cardSub.setVisibility(p.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
         boolean hasProgress = p.duration > 0 && p.position > 0;
         ((View) cardTrack.getParent()).setVisibility(hasProgress || p.position >= 60_000 ? View.VISIBLE : View.GONE);
         cardTrack.setVisibility(hasProgress ? View.VISIBLE : View.GONE);
         cardLeft.setPadding(hasProgress ? dp(10) : 0, 0, 0, 0);
-        if (!hasProgress) cardLeft.setText("Ibas en el minuto " + p.position / 60_000);
+        if (!hasProgress) set(cardLeft, "Ibas en el minuto " + p.position / 60_000);
         if (hasProgress) {
             float f = Math.min(1f, p.position / (float) p.duration);
-            cardProgress.getLayoutParams().width = Math.max(dp(4), Math.round(dp(TRACK_W_DP) * f));
-            cardProgress.requestLayout();
+            int w = Math.max(dp(4), Math.round(dp(TRACK_W_DP) * f));
+            if (cardProgress.getLayoutParams().width != w) {
+                cardProgress.getLayoutParams().width = w;
+                cardProgress.requestLayout();
+            }
             long left = Math.max(1, (p.duration - p.position) / 60_000);
-            cardLeft.setText(left >= 60 ? "Quedan " + left / 60 + " h " + left % 60 + " min" : "Quedan " + left + " min");
+            set(cardLeft, left >= 60 ? "Quedan " + left / 60 + " h " + left % 60 + " min" : "Quedan " + left + " min");
         }
         bindArt(a, p);
-        titleBlock.animate().translationY(0).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
-        if (card.getVisibility() != View.VISIBLE || card.getAlpha() < 1f) {
+        slideTitle(0);
+        if (!cardShown) {
+            cardShown = true;
             card.animate().cancel(); // por si se estaba ocultando
             if (card.getVisibility() != View.VISIBLE) card.setTranslationY(dp(10));
             card.setVisibility(View.VISIBLE);
             card.animate().alpha(1f).translationY(0).setDuration(220)
-                    .setInterpolator(new DecelerateInterpolator()).start();
+                    .setInterpolator(Util.DECELERATE).start();
         }
     }
 
     private void bindArt(App a, NowPlaying.Program p) {
         Bitmap cached = NowPlaying.cachedPoster(p.art);
         if (cached != null) { cardArt.setImageBitmap(cached); return; }
-        Drawable fallback = a.banner != null ? copy(a.banner) : copy(a.icon);
+        Drawable fallback = a.banner != null ? Util.copy(a.banner) : Util.copy(a.icon);
         cardArt.setImageDrawable(fallback);
         if (p.art == null) return;
         final String pkg = a.pkg, art = p.art;
         final int w = dp(176);
-        bg.execute(() -> {
+        Util.io(() -> {
             Bitmap b = NowPlaying.loadPoster(this, art, w);
             if (b == null) return;
             handler.post(() -> {
@@ -1255,8 +1317,11 @@ public class MainActivity extends Activity {
 
     /** Colores de la tarjeta: vidrio oscuro normal, blanco al seleccionarla. Se dibuja una vez, no por cuadro. */
     private void styleCard(boolean focused) {
-        int ink = focused ? 0xFF111111 : Color.WHITE;
         int accent = accent(cardAccent, focused);
+        int style = accent * 31 + (focused ? 1 : 2);
+        if (style == cardStyle) return;
+        cardStyle = style;
+        int ink = focused ? 0xFF111111 : Color.WHITE;
         cardGlass.setTint(focused ? 0xF2FFFFFF : 0x26FFFFFF);
         cardKicker.setTextColor(focused ? accent : 0x99FFFFFF);
         cardTitle.setTextColor(ink);
@@ -1278,12 +1343,19 @@ public class MainActivity extends Activity {
     }
 
     private void hideCard() {
-        titleBlock.animate().translationY(dp(CARD_H_DP)).setDuration(220)
-                .setInterpolator(new DecelerateInterpolator()).start();
-        if (card.getVisibility() != View.VISIBLE) return;
+        slideTitle(dp(CARD_H_DP));
+        if (!cardShown) return;
+        cardShown = false;
         if (card.hasFocus()) focusPkg(focusedPkg);
         card.animate().alpha(0f).setDuration(150)
                 .withEndAction(() -> card.setVisibility(View.INVISIBLE)).start();
+    }
+
+    /** Sube o baja el nombre de la app; si ya va hacia ahí no arranca otra animación. */
+    private void slideTitle(float y) {
+        if (titleY == y) return;
+        titleY = y;
+        titleBlock.animate().translationY(y).setDuration(220).setInterpolator(Util.DECELERATE).start();
     }
 
     private static String ago(long t) {
@@ -1297,7 +1369,6 @@ public class MainActivity extends Activity {
     }
 
     private void moveGlow(App a) {
-        if (a.glow == null) a.glow = glowColor(a.banner != null ? a.banner : a.icon);
         shelfGlass.setTint((a.glow & 0x00FFFFFF) | 0x2E000000);
     }
 
@@ -1307,7 +1378,7 @@ public class MainActivity extends Activity {
      */
     static int glowColor(Drawable d) {
         if (d == null) return Color.WHITE;
-        Drawable copy = copy(d);
+        Drawable copy = Util.copy(d);
         Bitmap b = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
         copy.setBounds(0, 0, 16, 9);
         copy.draw(new Canvas(b));
@@ -1348,7 +1419,7 @@ public class MainActivity extends Activity {
             tile.setBackgroundColor(0xFF1E1E24);
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setImageDrawable(copy(a.banner));
+            iv.setImageDrawable(Util.copy(a.banner));
             tile.addView(iv, new FrameLayout.LayoutParams(MATCH, MATCH));
         } else {
             tile.setBackgroundColor(fallbackColor(a.pkg));
@@ -1356,7 +1427,7 @@ public class MainActivity extends Activity {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setGravity(Gravity.CENTER);
             ImageView iv = new ImageView(this);
-            iv.setImageDrawable(copy(a.icon));
+            iv.setImageDrawable(Util.copy(a.icon));
             col.addView(iv, new LinearLayout.LayoutParams(dp(34), dp(34)));
             TextView tv = text(12, "sans-serif-medium");
             tv.setText(a.label);
@@ -1384,8 +1455,7 @@ public class MainActivity extends Activity {
             return true;
         });
         tile.setOnFocusChangeListener((v, has) -> {
-            float s = has ? 1.08f : 1f;
-            v.animate().scaleX(s).scaleY(s).setDuration(160).setInterpolator(new DecelerateInterpolator()).start();
+            grow(v, has);
             tile.setForeground(has ? ring : null);
             if (has && inRow) onTileFocused(a);
         });
@@ -1417,33 +1487,60 @@ public class MainActivity extends Activity {
             bg.setStroke(dp(1), has ? Color.WHITE : 0x29FFFFFF);
             iv.setColorFilter(has ? 0xFF111111 : Color.WHITE);
             tv.setTextColor(has ? 0xFF111111 : Color.WHITE);
-            float sc = has ? 1.08f : 1f;
-            v.animate().scaleX(sc).scaleY(sc).setDuration(160).setInterpolator(new DecelerateInterpolator()).start();
+            grow(v, has);
             if (has) {
                 shelfGlass.setTint(0x14FFFFFF);
                 focusedPkg = null;
-                appName.setText("Todas las apps");
-                appMeta.setText(apps.size() + " apps instaladas");
+                handler.removeCallbacks(showFocused);
+                set(appName, "Todas las apps");
+                set(appMeta, apps.size() + " apps instaladas");
                 hideCard();
             }
         });
         return t;
     }
 
-    /** Barra que al desplazarse deja un margen: el mosaico agrandado nunca queda pegado al borde. */
+    /** El mosaico con foco crece: solo cambia su transformación, no se vuelve a dibujar. */
+    private static void grow(View v, boolean has) {
+        float s = has ? 1.08f : 1f;
+        v.animate().scaleX(s).scaleY(s).setDuration(160).setInterpolator(Util.DECELERATE).start();
+    }
+
+    /**
+     * Barra que sigue al foco dejando un margen: el mosaico agrandado nunca queda pegado al borde.
+     * Android pregunta aquí cuánto desplazarse; se contesta 0 porque de eso se encarga {@link Glide}.
+     */
     private static class Shelf extends HorizontalScrollView {
-        private final int margin;
-        private final Rect tmp = new Rect();
+        final Glide glide;
 
         Shelf(Context c, int margin) {
             super(c);
-            this.margin = margin;
+            glide = new Glide(this, false, margin);
         }
 
         @Override protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
-            tmp.set(r);
-            tmp.inset(-margin, 0);
-            return super.computeScrollDeltaToGetChildRectOnScreen(tmp);
+            if (getChildCount() > 0) glide.reveal(r.left, r.right, getWidth(), getChildAt(0).getWidth());
+            return 0;
+        }
+
+        /** Con la flecha sostenida el foco va adelante de la barra: nunca está "demasiado lejos". */
+        @Override public int getMaxScrollAmount() {
+            return getChildCount() > 0 ? getChildAt(0).getWidth() : 0;
+        }
+    }
+
+    /** Lo mismo, en vertical, para "Todas las apps". */
+    private static class Grid extends ScrollView {
+        final Glide glide;
+
+        Grid(Context c, int margin) {
+            super(c);
+            glide = new Glide(this, true, margin);
+        }
+
+        @Override protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
+            if (getChildCount() > 0) glide.reveal(r.top, r.bottom, getHeight(), getChildAt(0).getHeight());
+            return 0;
         }
     }
 
@@ -1455,7 +1552,9 @@ public class MainActivity extends Activity {
     // ---------- Abrir cosas ----------
 
     private void launch(App a) {
-        launches.edit().putLong(a.pkg, System.currentTimeMillis()).apply();
+        long now = System.currentTimeMillis();
+        launches.edit().putLong(a.pkg, now).apply();
+        lastUse.put(a.pkg, now);
         Intent i = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
                 .setComponent(a.component)
@@ -1487,13 +1586,8 @@ public class MainActivity extends Activity {
 
     private void updateClock() {
         Date now = new Date();
-        clock.setText(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", now));
-        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String greet = h < 6 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
-        String name = layout.getString("greet", "");
-        if (!name.isEmpty()) greet += ", " + name;
-        String d = new SimpleDateFormat("EEEE d 'de' MMMM", ES).format(now);
-        date.setText(Character.toUpperCase(d.charAt(0)) + d.substring(1) + "  ·  " + greet);
+        set(clock, DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", now));
+        set(date, Util.dateLine(now, layout.getString("greet", "")));
     }
 
     private void updateWifi() {
@@ -1558,10 +1652,9 @@ public class MainActivity extends Activity {
         v.setClipToOutline(true);
     }
 
-    private static Drawable copy(Drawable d) {
-        if (d == null) return null;
-        Drawable.ConstantState cs = d.getConstantState();
-        return cs != null ? cs.newDrawable().mutate() : d;
+    /** Cambiar un texto obliga a medir toda la pantalla: si es el mismo, no se toca. */
+    private static void set(TextView t, CharSequence s) {
+        if (!TextUtils.equals(t.getText(), s)) t.setText(s);
     }
 
     private TextView text(float sp, String family) {

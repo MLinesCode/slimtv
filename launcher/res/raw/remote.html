@@ -50,8 +50,9 @@ body {
 /* Tinte de la app en pantalla: la barra del launcher hace lo mismo con el color de la marca. */
 .tint {
   position: fixed; inset: 0 0 auto 0; height: 46vh; pointer-events: none; z-index: 0;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 34%, transparent), transparent);
-  transition: background .6s ease;
+  background-color: color-mix(in srgb, var(--tint) 34%, transparent);
+  -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent);
+  transition: background-color .6s ease; /* un degradado no se puede animar; un color con máscara sí */
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 input { font: inherit; color: var(--ink); }
@@ -78,7 +79,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .now .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now .s { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,.14); margin-top: 8px; overflow: hidden; }
-.bar > i { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 99px; }
+.bar > i { display: block; height: 100%; background: var(--ink); border-radius: 99px; transform: translateX(-100%); transition: transform .25s ease-out; }
 .now .ctl { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
 .now .ctl button { width: 48px; height: 44px; display: grid; place-items: center; border-radius: 999px; }
 .now .ctl button:active { background: var(--surface-2); }
@@ -91,7 +92,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
   background: linear-gradient(180deg, rgba(255,255,255,.085), rgba(255,255,255,.04)); border: 1px solid var(--line);
   touch-action: none; overflow: hidden; }
 .pad .spot { position: absolute; left: 0; top: 0; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(255,255,255,.22), rgba(255,255,255,0)); opacity: 0; transition: opacity .25s; pointer-events: none; }
+  background: radial-gradient(closest-side, rgba(255,255,255,.22), rgba(255,255,255,0)); opacity: 0; transition: opacity .25s; pointer-events: none; will-change: transform; }
 .pad.down .spot { opacity: 1; transition: opacity .06s; }
 .pad .edge { position: absolute; color: var(--ink-3); transition: color .25s, transform .25s; pointer-events: none; }
 .pad .edge.hit { color: var(--ink); transition: none; }
@@ -408,6 +409,11 @@ h3 { font-size: 17px; font-weight: 600; margin: 26px 0 10px; }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const STORE = 'slimtv-remote';
+/* El estado llega cada segundo y casi siempre igual: solo se toca el DOM cuando algo cambió. */
+const setText = (id, v) => { const el = $(id), s = String(v); if (el.textContent !== s) el.textContent = s; };
+const setBar = (id, pct) => { $(id).style.transform = 'translateX(' + (Math.min(100, Math.max(0, pct)) - 100) + '%)'; };
+let tint = '';
+function setTint(c) { if (c !== tint) document.documentElement.style.setProperty('--tint', tint = c); }
 
 /* ---------- SHA-256 y HMAC (crypto.subtle no existe en http://, así que va aquí) ---------- */
 const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -517,8 +523,14 @@ function toast(msg) {
 }
 
 /* ---------- Envío de teclas en orden ---------- */
-let chain = Promise.resolve();
-function queue(fn) { chain = chain.then(fn, fn).catch(onActionError); return chain; }
+let chain = Promise.resolve(), inFlight = 0;
+function queue(fn) {
+  inFlight++;
+  chain = chain.then(fn, fn).catch(onActionError).finally(() => { inFlight--; });
+  return chain;
+}
+/* Repetición al sostener: si la TV va atrasada se salta, para que no siga avanzando al soltar. */
+const canRepeat = () => inFlight < 2;
 function onActionError(e) {
   if (!(e instanceof ApiError)) return;
   if (e.status === 409 && e.data.keys) { renderKeys(e.data.keys, true); return; }
@@ -562,7 +574,7 @@ function showPair() {
   stopPolling();
   ['tab-control', 'tab-apps', 'tab-settings', 'tabs'].forEach((id) => $(id).hidden = true);
   $('pairView').hidden = false;
-  document.documentElement.style.setProperty('--tint', '#3A4A66');
+  setTint('#3A4A66');
 }
 function forget() {
   try { localStorage.removeItem(STORE); } catch (e) {}
@@ -584,69 +596,80 @@ function selectTab(name) {
 }
 
 /* ---------- Estado de la TV ---------- */
-let pollTimer = null, last = null, artId = null, online = true;
+let pollTimer = null, pollId = 0, artId = null, artUrl = null, online = true;
 function setOnline(v) {
   if (v === online) return;
   online = v; $('offline').hidden = v;
 }
 async function poll() {
   clearTimeout(pollTimer);
+  const id = ++pollId; // si se pide otro antes de que este responda, solo cuenta el último
   if (!cred || document.hidden) return;
-  try { render(await api('GET', '/api/state')); } catch (e) {}
+  let s = null;
+  try { s = await api('GET', '/api/state'); } catch (e) {}
+  if (id !== pollId) return;
+  if (s) render(s);
   pollTimer = setTimeout(poll, tab === 'control' ? 1000 : 3000);
 }
-function stopPolling() { clearTimeout(pollTimer); pollTimer = null; }
+function pollSoon(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
+function stopPolling() { clearTimeout(pollTimer); pollId++; }
 function fmt(ms) {
   const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0');
   return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x;
 }
 function render(s) {
-  last = s;
-  $('tvName').textContent = s.tv || 'TV';
+  setText('tvName', s.tv || 'TV');
   if (cred.tv !== s.tv) { cred.tv = s.tv; saveCred(); }
   const app = s.app;
-  $('onScreen').textContent = !app ? 'Encendida' : app.home ? 'En el inicio' : 'Viendo ' + app.label;
-  const color = (s.media && s.media.playing && s.media.color) || (app && app.color) || '#3A4A66';
-  document.documentElement.style.setProperty('--tint', color);
+  setText('onScreen', !app ? 'Encendida' : app.home ? 'En el inicio' : 'Viendo ' + app.label);
+  setTint((s.media && s.media.playing && s.media.color) || (app && app.color) || '#3A4A66');
 
   const m = s.media;
   $('now').hidden = !m || !m.title;
   if (m && m.title) {
-    $('nowTitle').textContent = m.title;
-    $('nowSub').textContent = [m.sub, m.app].filter(Boolean).join(' · ');
+    setText('nowTitle', m.title);
+    setText('nowSub', [m.sub, m.app].filter(Boolean).join(' · '));
     $('nowPlayIcon').firstElementChild.setAttribute('href', m.playing ? '#i-pause' : '#i-play');
     const has = m.dur > 0;
     $('nowBar').hidden = $('nowTime').hidden = !has;
     if (has) {
-      $('nowFill').style.width = Math.min(100, 100 * m.pos / m.dur) + '%';
-      $('nowPos').textContent = fmt(m.pos);
-      $('nowLeft').textContent = '-' + fmt(m.dur - m.pos);
+      setBar('nowFill', 100 * m.pos / m.dur);
+      setText('nowPos', fmt(m.pos));
+      setText('nowLeft', '-' + fmt(m.dur - m.pos));
     }
     $('nowBack').hidden = $('nowFwd').hidden = !m.seek;
     if (m.art !== artId) {
-      artId = m.art;
-      if (!m.art) $('nowArt').style.backgroundImage = '';
-      else api('GET', '/api/art', undefined, true, 'blob').then((b) => {
-        $('nowArt').style.backgroundImage = 'url(' + URL.createObjectURL(b) + ')';
-      }).catch(() => {});
+      const id = artId = m.art;
+      if (!id) showArt(null);
+      else api('GET', '/api/art', undefined, true, 'blob').then((b) => { if (id === artId) showArt(b); }).catch(() => {});
     }
   }
 
   const v = s.volume;
   if (v) {
-    $('volFill').style.width = (v.max ? 100 * v.level / v.max : 0) + '%';
-    $('volN').textContent = v.muted ? '0' : v.level;
+    setBar('volFill', v.max ? 100 * v.level / v.max : 0);
+    setText('volN', v.muted ? '0' : v.level);
     $('level').classList.toggle('muted', v.muted);
     $('volIcon').firstElementChild.setAttribute('href', v.muted ? '#i-spkoff' : '#i-spk');
   }
   renderKeys(s.keys, false);
   if (s.ram) {
-    $('memText').textContent = 'Libres ' + s.ram.free + ' MB de ' + s.ram.total + ' MB';
-    $('memFill').style.width = (100 * (1 - s.ram.free / s.ram.total)) + '%';
+    setText('memText', 'Libres ' + s.ram.free + ' MB de ' + s.ram.total + ' MB');
+    setBar('memFill', 100 * (1 - s.ram.free / s.ram.total));
   }
 }
+/* Suelta la carátula anterior: si no, cada canción dejaba una imagen en la memoria del celular. */
+function showArt(blob) {
+  if (artUrl) URL.revokeObjectURL(artUrl);
+  artUrl = blob ? URL.createObjectURL(blob) : null;
+  $('nowArt').style.backgroundImage = artUrl ? 'url(' + artUrl + ')' : '';
+}
+let keysShown = '';
 function renderKeys(k, fromPress) {
   if (!k) return;
+  const same = k.state + '|' + (k.detail || '');
+  if (!fromPress && same === keysShown) return;
+  keysShown = same;
   const ok = k.state === 'ready', waiting = k.state === 'waiting_approval' || k.state === 'connecting';
   const hint = $('keysHint');
   if (ok) hint.hidden = true;
@@ -693,7 +716,7 @@ pad.addEventListener('pointermove', (e) => {
   g.x = e.clientX; g.y = e.clientY; g.dir = dir;
   fire(dir);
   // Dedo quieto después de deslizar: sigue avanzando en esa dirección.
-  g.rep = setTimeout(() => { g && (g.rep = setInterval(() => g && fire(g.dir), 140)); }, 380);
+  g.rep = setTimeout(() => { g && (g.rep = setInterval(() => g && canRepeat() && fire(g.dir), 140)); }, 380);
 });
 function endPad(e) {
   if (!g) return;
@@ -715,7 +738,7 @@ function bindPress(el, action) {
       return;
     }
     haptic(); action(false);
-    if (el.hasAttribute('data-repeat')) hold = setTimeout(() => { rep = setInterval(() => action(false), 120); }, 420);
+    if (el.hasAttribute('data-repeat')) hold = setTimeout(() => { rep = setInterval(() => canRepeat() && action(false), 120); }, 420);
   });
   el.addEventListener('pointerup', () => {
     if (el.hasAttribute('data-long') && !longDone && hold) { haptic(); action(false); }
@@ -727,10 +750,10 @@ function bindPress(el, action) {
 }
 document.querySelectorAll('[data-key]').forEach((el) => bindPress(el, (long) => press(el.dataset.key, long)));
 document.querySelectorAll('[data-vol]').forEach((el) => bindPress(el, () => queue(async () => {
-  await api('POST', '/api/volume', { action: el.dataset.vol }); poll();
+  await api('POST', '/api/volume', { action: el.dataset.vol }); pollSoon(100);
 })));
 document.querySelectorAll('[data-media]').forEach((el) => bindPress(el, () => queue(async () => {
-  await api('POST', '/api/media', { action: el.dataset.media }); setTimeout(poll, 250);
+  await api('POST', '/api/media', { action: el.dataset.media }); pollSoon(250);
 })));
 
 let mode = localStorage.getItem(STORE + '-mode') || 'pad';
@@ -758,7 +781,10 @@ function showSheet(el) {
 function closeSheet() {
   const el = openSheet; if (!el) return;
   openSheet = null; $('scrim').classList.remove('open'); el.classList.remove('open');
-  setTimeout(() => { el.hidden = true; if (!openSheet) $('scrim').hidden = true; }, 280);
+  setTimeout(() => {
+    if (openSheet !== el) el.hidden = true; // pudo reabrirse mientras bajaba
+    if (!openSheet) $('scrim').hidden = true;
+  }, 280);
   $('typeInput').blur();
 }
 $('scrim').addEventListener('click', closeSheet);
@@ -896,7 +922,7 @@ function appMenu(a) {
   ]);
 }
 async function launch(body, msg) {
-  try { await api('POST', '/api/launch', body); toast(msg); setTimeout(poll, 600); }
+  try { await api('POST', '/api/launch', body); toast(msg); pollSoon(600); }
   catch (e) { toast('La TV no pudo abrir eso'); }
 }
 document.querySelectorAll('[data-target]').forEach((b) => b.addEventListener('click', () => {

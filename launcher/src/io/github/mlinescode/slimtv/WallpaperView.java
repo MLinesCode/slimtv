@@ -13,6 +13,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -25,6 +26,8 @@ import java.util.Random;
  * Se renderizan a media resolución y se escalan, así solo ocupan ~1 MB de RAM
  * en vez de cargar fotos. Cambian con un fundido cada N minutos (config.xml).
  * De cada paisaje se guarda además una copia desenfocada de 160×90 para el efecto vidrio.
+ * Los degradados que oscurecen el fondo (scrims) se hornean en el paisaje: como capas aparte
+ * costaban una pasada a pantalla completa cada uno, en cada cuadro.
  */
 public class WallpaperView extends View {
     private static final long FADE_MS = 2500;
@@ -44,10 +47,12 @@ public class WallpaperView extends View {
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final Rect dst = new Rect();
     private final List<GlassDrawable> glass = new ArrayList<>();
+    private final Drawable[] scrims;
     private int index;
     private Bitmap current, next, blurCurrent, blurNext;
     private float fade;
-    private boolean running;
+    private boolean running, loading;
+    private ValueAnimator anim;
     private long rotateMs;
 
     private final Runnable rotate = new Runnable() {
@@ -57,13 +62,28 @@ public class WallpaperView extends View {
         }
     };
 
-    public WallpaperView(Context context) {
+    public WallpaperView(Context context, Drawable... scrims) {
         super(context);
+        this.scrims = scrims;
         rotateMs = context.getResources().getInteger(R.integer.wallpaper_minutes) * 60_000L;
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         index = hour < 6 || hour >= 20 ? 0 : hour < 9 ? 4 : hour < 17 ? 2 : 1;
         current = render(index);
-        blurCurrent = blur(current);
+        blurCurrent = finish(current);
+    }
+
+    /** Copia para el vidrio (sin scrims, como antes) y luego oscurece el paisaje. */
+    private Bitmap finish(Bitmap b) {
+        Bitmap soft = blur(b);
+        Canvas c = new Canvas(b);
+        for (Drawable d : scrims) {
+            d.setBounds(0, 0, W, H);
+            d.setDither(true);
+            d.draw(c);
+        }
+        b.prepareToDraw(); // sube la textura antes del primer cuadro que la usa
+        soft.prepareToDraw();
+        return soft;
     }
 
     void addGlass(GlassDrawable g) { glass.add(g); }
@@ -82,14 +102,28 @@ public class WallpaperView extends View {
     public void stop() {
         running = false;
         removeCallbacks(rotate);
+        if (anim != null) anim.end(); // nadie lo ve: que no siga redibujando
     }
 
     private void advance() {
-        if (next != null) return;
-        index = (index + 1) % SCENES.length;
-        next = render(index);
-        blurNext = blur(next);
-        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f).setDuration(FADE_MS);
+        if (loading || next != null) return;
+        loading = true;
+        final int i = (index + 1) % SCENES.length;
+        // Dibujar y desenfocar el paisaje tarda varios cuadros: se hace fuera del hilo de la interfaz.
+        Util.io(() -> {
+            Bitmap sharp = render(i), soft = finish(sharp);
+            post(() -> {
+                loading = false;
+                if (running) crossfade(i, sharp, soft);
+            });
+        });
+    }
+
+    private void crossfade(int i, Bitmap sharp, Bitmap soft) {
+        index = i;
+        next = sharp;
+        blurNext = soft;
+        anim = ValueAnimator.ofFloat(0f, 1f).setDuration(FADE_MS);
         anim.addUpdateListener(a -> {
             fade = (float) a.getAnimatedValue();
             invalidate();
@@ -102,12 +136,15 @@ public class WallpaperView extends View {
                 next = null;
                 blurNext = null;
                 fade = 0f;
+                anim = null;
                 invalidate();
                 for (GlassDrawable g : glass) g.refresh();
             }
         });
         anim.start();
     }
+
+    @Override public boolean isOpaque() { return true; }
 
     @Override protected void onDraw(Canvas canvas) {
         dst.set(0, 0, getWidth(), getHeight());

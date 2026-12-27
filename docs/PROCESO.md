@@ -37,6 +37,8 @@ slimtv/
 │       ├── MainActivity.java       ← UI en código: reloj, barra de vidrio, tarjeta, mini reproductor, menú
 │       ├── WallpaperView.java      ← paisajes por código + copia desenfocada de 160×90 para el vidrio
 │       ├── GlassDrawable.java      ← vidrio esmerilado sin desenfoque en vivo (recorta esa copia)
+│       ├── Glide.java              ← desplazamiento que sigue al foco sin saltos (flecha sostenida)
+│       ├── Util.java               ← hilo de fondo y utilidades compartidas
 │       ├── MediaWatcher.java       ← observa las sesiones de reproducción ("lector de notificaciones")
 │       ├── NowPlaying.java         ← guarda lo último que reprodujo cada app y sus portadas
 │       └── Screensaver.java        ← protector de pantalla (DreamService)

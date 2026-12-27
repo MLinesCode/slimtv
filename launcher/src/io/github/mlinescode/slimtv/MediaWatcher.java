@@ -8,7 +8,6 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.text.TextUtils;
 
@@ -24,6 +23,9 @@ import java.util.Map;
  * Corre dentro del proceso del launcher (sin proceso ni RAM extra significativa).
  */
 public class MediaWatcher extends NotificationListenerService {
+    /** Mientras algo suena o se ve, la posición se escribe a disco como mucho cada 10 s. */
+    private static final long SAVE_EVERY_MS = 10_000;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<MediaSessionToken, Watch> watches = new HashMap<>();
     private MediaSessionManager msm;
@@ -37,7 +39,7 @@ public class MediaWatcher extends NotificationListenerService {
         Runnable r = onConnected;
         if (r != null) handler.post(r);
         Remote.start(this); // el control remoto vive mientras el sistema mantenga este servicio
-        msm =getSystemService(MediaSessionManager.class);
+        msm = getSystemService(MediaSessionManager.class);
         ComponentName me = new ComponentName(this, MediaWatcher.class);
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener, me, handler);
@@ -49,7 +51,10 @@ public class MediaWatcher extends NotificationListenerService {
 
     @Override public void onListenerDisconnected() {
         if (msm != null) msm.removeOnActiveSessionsChangedListener(sessionsListener);
-        for (Watch w : watches.values()) w.controller.unregisterCallback(w);
+        for (Watch w : watches.values()) {
+            handler.removeCallbacks(w.saveLater);
+            w.controller.unregisterCallback(w);
+        }
         watches.clear();
     }
 
@@ -78,20 +83,24 @@ public class MediaWatcher extends NotificationListenerService {
 
     private final class Watch extends MediaController.Callback {
         final MediaController controller;
+        final Runnable saveLater = this::save;
         NowPlaying.Program program;
+        private String artFingerprint;
+        private int lastState = -1;
+        private boolean savePending, artPending;
 
         Watch(MediaController c) { controller = c; }
 
         @Override public void onMetadataChanged(MediaMetadata m) {
             if (m == null) return;
-            String title = text(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
+            String title = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
             if (TextUtils.isEmpty(title)) return; // Netflix: sesión sin título, no hay nada útil
-            String sub = text(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
+            String sub = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
                     MediaMetadata.METADATA_KEY_ALBUM);
             sub = sub == null || sub.equals(title) ? "" : sub;
-            Bitmap art = bitmap(m, MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_ALBUM_ART,
+            Bitmap art = Util.metaBitmap(m, MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_ALBUM_ART,
                     MediaMetadata.METADATA_KEY_DISPLAY_ICON);
-            String artUri = text(m, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+            String artUri = Util.metaText(m, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
                     MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
             // Spotify manda primero el título nuevo (a veces con la imagen anterior) y la imagen buena
             // después, con el mismo título: hay que comparar también la imagen.
@@ -104,18 +113,41 @@ public class MediaWatcher extends NotificationListenerService {
             p.title = title;
             p.subtitle = sub;
             p.duration = Math.max(0, m.getLong(MediaMetadata.METADATA_KEY_DURATION));
-            if (!TextUtils.equals(artId, artFingerprint)) {
-                p.art = art != null ? NowPlaying.saveArt(MediaWatcher.this, p.pkg, art) : artUri;
-                artFingerprint = artId;
-            }
+            boolean newArt = !TextUtils.equals(artId, artFingerprint);
+            if (!newArt && program != null) p.art = program.art; // otro episodio con la misma portada
             program = p;
-            save();
+            artFingerprint = artId;
+            if (art == null || !newArt) {
+                if (newArt) {
+                    p.art = artUri;
+                    artPending = false;
+                }
+                save();
+                return;
+            }
+            artPending = true;
+            // Comprimir y escribir la portada tarda: en segundo plano, y se avisa cuando ya está todo.
+            Util.io(() -> {
+                String saved = NowPlaying.saveArt(MediaWatcher.this, p.pkg, art);
+                handler.post(() -> {
+                    if (!TextUtils.equals(artId, artFingerprint)) return; // ya hay otra portada
+                    program.art = saved;
+                    artPending = false;
+                    save();
+                });
+            });
         }
 
-        private String artFingerprint;
-
+        /** Play, pausa o fin se guardan al momento; los avisos de avance se agrupan. */
         @Override public void onPlaybackStateChanged(PlaybackState s) {
-            save();
+            int state = s == null ? PlaybackState.STATE_NONE : s.getState();
+            if (state != lastState) {
+                lastState = state;
+                save();
+            } else if (!savePending) {
+                savePending = true;
+                handler.postDelayed(saveLater, SAVE_EVERY_MS);
+            }
         }
 
         @Override public void onSessionDestroyed() {
@@ -123,13 +155,12 @@ public class MediaWatcher extends NotificationListenerService {
         }
 
         void save() {
-            if (program == null) return;
+            handler.removeCallbacks(saveLater);
+            savePending = false;
+            if (program == null || artPending) return; // al terminar la portada se guarda todo junto
             PlaybackState s = controller.getPlaybackState();
-            if (s != null && s.getPosition() >= 0) {
-                long pos = s.getPosition();
-                if (s.getState() == PlaybackState.STATE_PLAYING) {
-                    pos += (long) ((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
-                }
+            if (s != null) {
+                long pos = Util.livePosition(s);
                 if (pos > 0) program.position = pos;
             }
             if (program.duration <= 0) {
@@ -141,22 +172,6 @@ public class MediaWatcher extends NotificationListenerService {
             Runnable r = NowPlaying.onChange;
             if (r != null) r.run();
         }
-    }
-
-    private static String text(MediaMetadata m, String... keys) {
-        for (String k : keys) {
-            CharSequence v = m.getText(k);
-            if (!TextUtils.isEmpty(v)) return v.toString().trim();
-        }
-        return null;
-    }
-
-    private static Bitmap bitmap(MediaMetadata m, String... keys) {
-        for (String k : keys) {
-            Bitmap b = m.getBitmap(k);
-            if (b != null) return b;
-        }
-        return null;
     }
 
     /** Identifica una sesión (MediaController no implementa equals). */
