@@ -160,7 +160,7 @@ final class Remote {
 
     synchronized void cancelPairing() { pairCode = null; }
 
-    /** Dirección del panel, p. ej. http://192.168.68.110:8765 (null sin red). */
+    /** Dirección del panel, p. ej. http://192.168.1.50:8765 (null sin red). */
     String address() {
         ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
         Network n = cm.getActiveNetwork();
