@@ -1,8 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  Conecta con la TV por Wi-Fi (ADB) y guarda su IP para los demás scripts.
+  Conecta con la TV por Wi-Fi (ADB) y la recuerda para los demás scripts.
+  Si ya tiene SlimTV no hace falta la IP: la busca en tu red.
 .EXAMPLE
   pwsh scripts/connect.ps1 -Ip 192.168.1.50
+  pwsh scripts/connect.ps1
 #>
 param([string]$Ip)
 . "$PSScriptRoot/common.ps1"
@@ -12,7 +14,7 @@ Write-Host "Conectando a $dev ..."
 & $Adb connect $dev | Out-Host
 $state = (& $Adb -s $dev get-state 2>&1) -join " "
 
-if ($state -notmatch "device") {
+if ($state -notmatch "^device") {
     Write-Host ""
     Write-Host "La TV todavía no autoriza esta computadora." -ForegroundColor Yellow
     Write-Host "  1. Mira la pantalla de la TV: debe aparecer '¿Permitir la depuración USB?'"
@@ -22,7 +24,7 @@ if ($state -notmatch "device") {
     exit 1
 }
 
-Set-Content -Path $IpFile -Value ($dev -replace ":5555$", "")
+if ($Ip) { Save-Tv $dev } else { Assert-SameTv $dev }
 $model = Invoke-Tv $dev shell getprop ro.product.model
 $brand = Invoke-Tv $dev shell getprop ro.product.manufacturer
 $ver   = Invoke-Tv $dev shell getprop ro.build.version.release

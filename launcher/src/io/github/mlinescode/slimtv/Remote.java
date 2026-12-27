@@ -247,7 +247,7 @@ final class Remote {
             case "/icon.png":
                 return new Response(200, "image/png", appIcon()).cache("public, max-age=86400");
             case "/api/hello":
-                return json(new JSONObject().put("name", "SlimTV").put("tv", tvName())
+                return json(new JSONObject().put("name", "SlimTV").put("tv", tvName()).put("host", fixedHost())
                         .put("time", System.currentTimeMillis()));
             case "/api/pair":
                 if (!r.method.equals("POST")) return error(405, "method");

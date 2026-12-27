@@ -75,6 +75,8 @@ if ("$r" -match "rror|nknown|xception") {
 $saverFile = Join-Path $dir "screensaver.txt"
 if (-not (Test-Path $saverFile)) {
     $prev = (Invoke-Tv $dev shell settings get secure screensaver_components | Select-Object -Last 1)
+    # Reinstalando sobre SlimTV ya no se sabe cuál había: null hace que restore.ps1 deje el del sistema.
+    if ("$prev" -like "$pkg/*") { $prev = "null" }
     Set-Content -Path $saverFile -Value "$prev".Trim()
 }
 Invoke-Tv $dev shell "settings put secure screensaver_components $pkg/.Screensaver; settings put secure screensaver_enabled 1" | Out-Null
