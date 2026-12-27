@@ -58,7 +58,7 @@ public class MediaWatcher extends NotificationListenerService {
         watches.clear();
     }
 
-    private void track(List<MediaController> controllers) {
+    void track(List<MediaController> controllers) {
         if (controllers == null) return;
         Map<MediaSessionToken, Watch> keep = new HashMap<>();
         for (MediaController c : controllers) {

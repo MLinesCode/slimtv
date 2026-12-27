@@ -195,7 +195,7 @@ final class Mdns {
      * Respuesta con la IPv4 (si withA) y un NSEC: "este nombre solo tiene IPv4". Sin él, el iPhone se
      * queda esperando una IPv6 que no existe. A quien pregunta como DNS clásico se le repite la pregunta.
      */
-    private byte[] response(int id, Question legacy, Inet4Address ip, boolean withA, boolean isLegacy) {
+    byte[] response(int id, Question legacy, Inet4Address ip, boolean withA, boolean isLegacy) {
         ByteArrayOutputStream o = new ByteArrayOutputStream(96);
         int ttl = isLegacy ? LEGACY_TTL_S : TTL_S, cls = isLegacy ? 1 : 0x8001; // 0x8000: reemplaza lo guardado
         u16(o, id); u16(o, 0x8400);

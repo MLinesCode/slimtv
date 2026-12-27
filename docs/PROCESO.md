@@ -26,6 +26,7 @@ slimtv/
 │   ├── debloat.ps1                 ← desactivar paquetes de una lista (-DryRun)
 │   ├── restrict-background.ps1     ← quitar el arranque en segundo plano
 │   ├── tweaks.ps1                  ← velocidad de animaciones
+│   ├── test.ps1                    ← pruebas automáticas en la computadora, sin TV
 │   ├── build.ps1                   ← compilar el launcher sin Gradle
 │   ├── install.ps1                 ← instalar y poner como inicio
 │   └── restore.ps1                 ← deshacer todo
@@ -37,6 +38,7 @@ slimtv/
 │       ├── MainActivity.java       ← UI en código: reloj, barra de vidrio, tarjeta, mini reproductor, menú
 │       ├── WallpaperView.java      ← paisajes por código + copia desenfocada de 160×90 para el vidrio
 │       ├── GlassDrawable.java      ← vidrio esmerilado sin desenfoque en vivo (recorta esa copia)
+│       ├── RowOrder.java           ← qué apps van en la barra y en qué orden
 │       ├── Glide.java              ← desplazamiento que sigue al foco sin saltos (flecha sostenida)
 │       ├── Mdns.java               ← nombre fijo de la TV en la red (slimtv-xxxx.local)
 │       ├── Util.java               ← hilo de fondo y utilidades compartidas

@@ -223,6 +223,7 @@ Los colores de los paisajes están en `SCENES`, dentro de [`WallpaperView.java`]
 
 | Script | Qué hace |
 |---|---|
+| `test.ps1` | Corre las pruebas automáticas en la computadora, sin TV |
 | `connect.ps1` | Conecta por Wi-Fi y recuerda la TV. Con SlimTV ya instalado, `-Ip` es opcional: la busca en tu red |
 | `diagnose.ps1` | Top de procesos por RAM, apps y launcher; respalda el estado original en `state/` |
 | `debloat.ps1` | Desactiva los paquetes de una lista (con `-DryRun` para revisar) |

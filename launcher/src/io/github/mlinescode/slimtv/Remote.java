@@ -136,7 +136,8 @@ final class Remote {
         return instance;
     }
 
-    private Remote(Context ctx) {
+    /** Sin abrir el puerto: eso lo hace start(). */
+    Remote(Context ctx) {
         this.ctx = ctx;
         keys = new Keys(ctx);
         mdns = new Mdns(ctx);
@@ -204,7 +205,7 @@ final class Remote {
         return a instanceof Inet6Address && (a.getAddress()[0] & 0xFE) == 0xFC; // IPv6 privada (fc00::/7)
     }
 
-    private void serve(Socket sock) {
+    void serve(Socket sock) {
         try (Socket s = sock) {
             s.setSoTimeout(KEEP_ALIVE_MS);
             s.setTcpNoDelay(true);

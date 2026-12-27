@@ -904,25 +904,14 @@ public class MainActivity extends Activity {
 
     /** Ordena la fila por uso reciente; solo la reconstruye si el orden cambió. */
     private void applyOrder() {
-        List<App> list = new ArrayList<>(apps.values());
-        for (App a : list) {
+        Map<String, String> labels = new HashMap<>();
+        for (App a : apps.values()) {
             Long t = lastUse.get(a.pkg);
             a.lastUsed = t == null ? 0 : t;
+            labels.put(a.pkg, a.label);
         }
-        final List<String> fav = favorites;
-        final List<String> pinned = pinned();
-        final Set<String> excluded = layout.getStringSet("excluded", Collections.emptySet());
-        list.removeIf(a -> excluded.contains(a.pkg));
-        Collections.sort(list, (x, y) -> {
-            int px = pinned.indexOf(x.pkg), py = pinned.indexOf(y.pkg);
-            if (px != py) return px < 0 ? 1 : py < 0 ? -1 : Integer.compare(px, py);
-            if (x.lastUsed != y.lastUsed) return Long.compare(y.lastUsed, x.lastUsed);
-            int fx = fav.indexOf(x.pkg), fy = fav.indexOf(y.pkg);
-            if (fx != fy) return fx < 0 ? 1 : fy < 0 ? -1 : Integer.compare(fx, fy);
-            return x.label.compareToIgnoreCase(y.label);
-        });
-        List<String> order = new ArrayList<>();
-        for (int i = 0; i < Math.min(rowMax, list.size()); i++) order.add(list.get(i).pkg);
+        List<String> order = RowOrder.of(labels, pinned(), layout.getStringSet("excluded", Collections.emptySet()),
+                lastUse, favorites, rowMax);
         if (order.equals(rowOrder) && row.getChildCount() > 0) {
             if (getCurrentFocus() == null && !overlayOpen) focusRow(0);
             bindHero();
