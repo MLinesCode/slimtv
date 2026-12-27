@@ -38,6 +38,7 @@ slimtv/
 │       ├── WallpaperView.java      ← paisajes por código + copia desenfocada de 160×90 para el vidrio
 │       ├── GlassDrawable.java      ← vidrio esmerilado sin desenfoque en vivo (recorta esa copia)
 │       ├── Glide.java              ← desplazamiento que sigue al foco sin saltos (flecha sostenida)
+│       ├── Mdns.java               ← nombre fijo de la TV en la red (slimtv-xxxx.local)
 │       ├── Util.java               ← hilo de fondo y utilidades compartidas
 │       ├── MediaWatcher.java       ← observa las sesiones de reproducción ("lector de notificaciones")
 │       ├── NowPlaying.java         ← guarda lo último que reprodujo cada app y sus portadas

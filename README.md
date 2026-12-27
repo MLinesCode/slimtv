@@ -90,6 +90,11 @@ pantalla de inicio. No hace falta la PC ni instalar nada de la App Store.
 así que basta el botón de encendido. Atrás lo oculta hasta el siguiente reinicio. El aviso del paso 3 sí
 necesita un control, un teclado USB o la app Google TV; sin él funcionan volumen, apps y ajustes, pero no las flechas.
 
+**Si el router le cambia la IP a la TV**, el panel guardado deja de abrir. Lo más seguro es reservarle la IP en el
+router (*reserva DHCP*). La TV también tiene un nombre que no cambia, tipo `slimtv-3f9a.local:8765`: está al final
+de *Ajustes* en el panel, y al abrirlo desde ahí conserva la vinculación. Pruébalo antes de guardarlo: algunos
+Wi-Fi, sobre todo con repetidores o malla, pierden los mensajes que necesita.
+
 | En la TV: código para vincular | En el iPhone, sin cámara |
 |---|---|
 | ![Código QR y 6 números en la TV](docs/img/control-tv-vincular.png) | <img src="docs/img/control-celular-vincular.png" alt="Pantalla para escribir el código en el iPhone" width="220"> |
@@ -236,7 +241,7 @@ Los colores de los paisajes están en `SCENES`, dentro de [`WallpaperView.java`]
 - **Todo queda registrado** en `state/<tv>/`, que es lo que `restore.ps1` usa para deshacer.
 - **Sin root, sin desbloquear el bootloader, sin tocar el firmware.**
 - **Control remoto:**
-  - Solo responde a dispositivos de tu red local y solo si se le habla por IP (bloquea el «DNS rebinding»).
+  - Solo responde a dispositivos de tu red local y solo si se le habla por IP o por su nombre `.local` (bloquea el «DNS rebinding»).
   - Vincular exige estar frente a la TV: el código dura 3 minutos y acepta 5 intentos.
   - Al vincular, el celular recibe una llave de 256 bits. Desde ahí cada orden va firmada con HMAC-SHA256,
     con hora y un número único: la llave no vuelve a viajar por la red, y una orden capturada no se puede

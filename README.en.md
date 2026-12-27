@@ -75,6 +75,11 @@ No physical remote? While no phone is paired, the TV shows the code by itself wh
 power button is enough. Back hides it until the next restart. The prompt in step 3 still needs a remote, a USB
 keyboard or the Google TV app; without it volume, apps and settings work, but not the arrows.
 
+**If the router changes the TV's IP**, the saved panel stops opening. The safest fix is a DHCP reservation on the
+router. The TV also has a name that never changes, like `slimtv-3f9a.local:8765`: find it at the end of the panel's
+settings; opening it from there keeps the pairing. Try it before saving it: some Wi-Fi networks, especially with
+repeaters or mesh, drop the messages it needs.
+
 | On the TV: pairing code | On the iPhone, without camera |
 |---|---|
 | ![QR and 6 digits on the TV](docs/img/control-tv-vincular.png) | <img src="docs/img/control-celular-vincular.png" alt="Typing the code on the iPhone" width="220"> |
@@ -133,7 +138,7 @@ pwsh scripts/restrict-background.ps1
   (`$Protected` in [`scripts/common.ps1`](scripts/common.ps1)).
 - Every change is logged in `state/<tv>/`, which is what `restore.ps1` uses to undo it (including the original screensaver).
 - `restrict-background.ps1` skips the music apps in `config.xml`: Spotify must keep playing after you leave it.
-- **Remote:** answers only devices on your local network and only when addressed by IP (blocks DNS rebinding);
+- **Remote:** answers only devices on your local network and only when addressed by IP or by its `.local` name (blocks DNS rebinding);
   pairing requires the code shown on the TV (3 minutes, 5 tries); afterwards every request is signed with
   HMAC-SHA256 plus time and a one-time number, so the key never travels again and captured requests can't be
   replayed or altered. The API runs no shell commands. Limit: it's plain `http://` at home, so the key travels
