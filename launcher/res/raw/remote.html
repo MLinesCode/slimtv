@@ -373,6 +373,7 @@ h3 { font-size: 17px; font-weight: 600; margin: 26px 0 10px; }
   <div class="list" id="devices"></div>
   <div style="margin-top:14px"><button class="btn ghost wide danger" id="unpairBtn">Desvincular este iPhone</button></div>
   <div class="hint" id="installHint" hidden>Para abrirlo como app: toca <b>Compartir</b> y luego <b>Agregar a inicio</b>.</div>
+  <div class="hint" id="fixedHint" hidden>Si el router le cambia la IP a la TV, prueba esta dirección, que no cambia: <a id="fixedLink" style="color:inherit"></a>. Ábrela ahora y guárdala si carga bien; en algunos Wi-Fi no funciona.</div>
 </main>
 
 <nav class="tabs" id="tabs" role="tablist" hidden>
@@ -467,9 +468,10 @@ let cred = null, skew = 0;
 function loadCred() {
   try { cred = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { cred = null; }
   // La app de la pantalla de inicio tiene su propio almacenamiento: la llave llega en el #k= del enlace guardado.
-  const m = location.hash.match(/k=([0-9a-f]{16})\.([A-Za-z0-9_-]+)/);
-  if (!cred && m) {
-    cred = { id: m[1], key: m[2].replace(/-/g, '+').replace(/_/g, '/') };
+  // #m= es lo mismo pero llegando desde la IP: manda sobre lo que hubiera guardado aquí.
+  const m = location.hash.match(/([km])=([0-9a-f]{16})\.([A-Za-z0-9_-]+)/);
+  if (m && (!cred || m[1] === 'm')) {
+    cred = { id: m[2], key: m[3].replace(/-/g, '+').replace(/_/g, '/') };
     saveCred();
   }
   if (cred) cred.bytes = b64(cred.key);
@@ -478,11 +480,22 @@ function saveCred() {
   try { localStorage.setItem(STORE, JSON.stringify({ id: cred.id, key: cred.key, tv: cred.tv })); } catch (e) {}
 }
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const credHash = () => cred.id + '.' + cred.key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function keepCredInUrl() {
   // Solo en Safari: así "Agregar a inicio" se lleva la llave a la app. El "#" nunca viaja por la red.
   if (standalone || !cred) return;
-  const k = cred.key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  history.replaceState(null, '', '/#k=' + cred.id + '.' + k);
+  history.replaceState(null, '', '/#k=' + credHash());
+}
+
+/* ---------- Dirección fija ---------- */
+/* La IP de la TV puede cambiar; su nombre .local no. Pero algunos Wi-Fi pierden las preguntas por ese nombre,
+   así que se sigue entrando por IP y el nombre se ofrece aparte: quien lo abre conserva la vinculación. */
+function showFixedAddress(host) {
+  const other = !!host && location.host.toLowerCase() !== host.toLowerCase();
+  $('fixedHint').hidden = !other;
+  if (!other) return;
+  setText('fixedLink', host);
+  $('fixedLink').href = 'http://' + host + '/#m=' + credHash();
 }
 
 /* ---------- API firmada ---------- */
@@ -618,6 +631,7 @@ function fmt(ms) {
   return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x;
 }
 function render(s) {
+  showFixedAddress(s.host);
   setText('tvName', s.tv || 'TV');
   if (cred.tv !== s.tv) { cred.tv = s.tv; saveCred(); }
   const app = s.app;

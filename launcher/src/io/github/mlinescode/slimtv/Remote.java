@@ -78,7 +78,8 @@ import javax.crypto.spec.SecretKeySpec;
  * porque el sistema mantiene enlazado a {@link MediaWatcher}.
  *
  * Seguridad:
- *  - Solo responde a direcciones de red local, y solo si el Host es una IP (evita "DNS rebinding").
+ *  - Solo responde a direcciones de red local, y solo si el Host es una IP o el nombre .local de esta
+ *    TV ({@link Mdns}): evita "DNS rebinding".
  *  - Vincular un celular exige ver la TV: el código de 6 dígitos (o el QR) aparece al pulsar
  *    "Celular" en el inicio, dura 3 minutos y admite 5 intentos.
  *  - Al vincular, la TV entrega una llave de 256 bits que el celular guarda. Desde ahí cada petición va
@@ -104,6 +105,7 @@ final class Remote {
     private static Remote instance;
 
     final Keys keys;
+    private final Mdns mdns;
     private final Context ctx;
     private final SharedPreferences devices, layout, launches;
     private final SecureRandom random = new SecureRandom();
@@ -137,6 +139,8 @@ final class Remote {
     private Remote(Context ctx) {
         this.ctx = ctx;
         keys = new Keys(ctx);
+        mdns = new Mdns(ctx);
+        mdns.start();
         devices = ctx.getSharedPreferences("remote_devices", Context.MODE_PRIVATE);
         layout = ctx.getSharedPreferences("layout", Context.MODE_PRIVATE);
         launches = ctx.getSharedPreferences("launches", Context.MODE_PRIVATE);
@@ -168,6 +172,9 @@ final class Remote {
         return null;
     }
 
+    /** La misma dirección pero con el nombre que no cambia, p. ej. slimtv-3f9a.local:8765. */
+    private String fixedHost() { return mdns.host + ":" + PORT; }
+
     int pairedCount() { return pairedIds().size(); }
 
     // ---------- Servidor ----------
@@ -192,7 +199,7 @@ final class Remote {
         }
     }
 
-    private static boolean isLocal(InetAddress a) {
+    static boolean isLocal(InetAddress a) {
         if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
         return a instanceof Inet6Address && (a.getAddress()[0] & 0xFE) == 0xFC; // IPv6 privada (fc00::/7)
     }
@@ -227,11 +234,11 @@ final class Remote {
 
     private Response handle(Request r, String ip) throws Exception {
         String host = r.header("host");
-        if (host == null || !HOST.matcher(host).matches()) {
+        if (host == null || !HOST.matcher(host).matches() && !host.equalsIgnoreCase(fixedHost())) {
             return error(421, "host");
         }
         String origin = r.header("origin");
-        if (origin != null && !origin.equals("http://" + host)) return error(403, "origin");
+        if (origin != null && !origin.equalsIgnoreCase("http://" + host)) return error(403, "origin");
 
         switch (r.path) {
             case "/":
@@ -430,7 +437,7 @@ final class Remote {
 
     private JSONObject state() throws JSONException {
         JSONObject o = new JSONObject();
-        o.put("tv", tvName()).put("time", System.currentTimeMillis()).put("keys", keysJson());
+        o.put("tv", tvName()).put("host", fixedHost()).put("time", System.currentTimeMillis()).put("keys", keysJson());
 
         AudioManager am = ctx.getSystemService(AudioManager.class);
         o.put("volume", new JSONObject()

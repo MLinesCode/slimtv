@@ -8,6 +8,8 @@
     <!-- Control remoto desde el celular: SlimTV escucha en la red local (puerto 8765) y habla con
          la ADB de la propia TV (127.0.0.1). No se conecta a internet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dirección fija de la TV (slimtv-xxxx.local) aunque el router le cambie la IP. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Abrir apps desde el celular aunque otra app esté en pantalla. install.ps1 lo otorga con
          appops set ... SYSTEM_ALERT_WINDOW allow; SlimTV no dibuja nada encima de otras apps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
