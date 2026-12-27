@@ -61,7 +61,7 @@ para hacer cuatro cosas, **todas reversibles**:
 - **Protector de pantalla:** los paisajes a pantalla completa con reloj grande y, solo si hay algo útil,
   lo que suena, lo último que veías o un aviso de "Sin internet". Se mueve cada 90 s.
 - **Fondos:** 6 paisajes dibujados por código con bruma atmosférica. No usa fotos: ~1 MB de RAM.
-- **Ligero a propósito:** Java puro, sin AndroidX y **sin conectarse a internet** (solo escucha en tu red local para el control remoto). El vidrio no desenfoca en vivo
+- **Ligero a propósito:** Java puro, sin AndroidX y **sin conectarse a internet** (solo escucha en tu red local para el control remoto; el aviso de versión nueva lo consulta el celular, no la TV). El vidrio no desenfoca en vivo
   (Android 11 no puede): recorta una copia de 160×90 del fondo, así que no cuesta nada por cuadro.
 
 | Rendimiento navegando (Hisense 2K ATV4, `dumpsys gfxinfo`) | v1.0 | v1.1 |
@@ -94,6 +94,10 @@ necesita un control, un teclado USB o la app Google TV; sin él funcionan volume
 router (*reserva DHCP*). La TV también tiene un nombre que no cambia, tipo `slimtv-3f9a.local:8765`: está al final
 de *Ajustes* en el panel, y al abrirlo desde ahí conserva la vinculación. Pruébalo antes de guardarlo: algunos
 Wi-Fi, sobre todo con repetidores o malla, pierden los mensajes que necesita.
+
+**Aviso de versión nueva:** si sale una versión, aparece un punto en *Ajustes* del panel, con el enlace para descargarla.
+Lo pregunta el celular directamente a GitHub, como mucho una vez al día; GitHub ve la IP pública de tu casa y la
+dirección local del panel, nada más de tu TV. Sin internet, el panel funciona igual.
 
 | En la TV: código para vincular | En el iPhone, sin cámara |
 |---|---|

@@ -13,11 +13,16 @@ public class Context {
     public Context getApplicationContext() { return this; }
     public String getPackageName() { return "io.github.mlinescode.slimtv"; }
     public String getPackageCodePath() { return "/data/app/slimtv.apk"; }
+    public android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); }
     public File getFilesDir() { return files; }
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return prefs.computeIfAbsent(name, k -> new MemoryPrefs());
     }
     public final <T> T getSystemService(Class<T> c) {
-        return c == android.net.ConnectivityManager.class ? c.cast(new android.net.ConnectivityManager()) : null;
+        for (Object o : new Object[]{new android.net.ConnectivityManager(), new android.media.AudioManager(),
+                new android.app.ActivityManager(), new android.media.session.MediaSessionManager()}) {
+            if (c.isInstance(o)) return c.cast(o);
+        }
+        return null;
     }
 }

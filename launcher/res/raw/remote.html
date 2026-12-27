@@ -13,7 +13,8 @@
 <link rel="apple-touch-icon" href="/icon.png">
 <title>SlimTV</title>
 <!--
-  Panel del control remoto de SlimTV. Lo sirve la propia TV (Remote.java); no carga nada de internet.
+  Panel del control remoto de SlimTV. Lo sirve la propia TV (Remote.java). Lo único que pide a internet es el número
+  de la última versión, una vez al día (ver "Versión nueva").
   Estilo: el del launcher. Vidrio oscuro, blanco como único acento (es el color del foco en la TV) y
   un tinte con el color de la app que está en pantalla, como la barra de apps del inicio.
   Seguridad: cada petición va firmada con HMAC-SHA256 (la llave se queda en este iPhone).
@@ -72,6 +73,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .notice b { color: #fff; font-weight: 600; }
 .hint { margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-size: 14px; }
 .hint b { color: var(--ink); font-weight: 600; }
+.hint a { color: var(--ink); }
 
 /* Ahora suena */
 .now { margin-top: 14px; display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center; padding: 12px; border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--line); }
@@ -183,6 +185,8 @@ h3 { font-size: 17px; font-weight: 600; margin: 26px 0 10px; }
   padding: 6px 8px calc(var(--safe-b) + 6px); background: rgba(11,13,18,.82); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid var(--line); }
 .tabs button { min-height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; color: var(--ink-3); }
 .tabs button[aria-selected="true"] { color: var(--ink); }
+.tabs button { position: relative; }
+.tabs .new { position: absolute; top: 6px; left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: #7EE2A8; }
 
 /* Hojas (teclado, menú de app, confirmar) */
 .scrim { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.5); opacity: 0; transition: opacity .2s; }
@@ -351,6 +355,7 @@ h3 { font-size: 17px; font-weight: 600; margin: 26px 0 10px; }
 <main class="view" id="tab-settings" hidden>
   <h2>Ajustes</h2>
   <p class="lead">Los cambios se ven en la TV al momento.</p>
+  <div class="hint" id="updateHint" hidden><b>Hay una versión nueva: SlimTV <span id="updateTag"></span></b><br>Se instala desde la computadora. <a href="https://github.com/MLinesCode/slimtv/releases/latest" target="_blank" rel="noopener noreferrer">Ver novedades y descargar</a></div>
 
   <h3>Inicio</h3>
   <div class="list">
@@ -374,12 +379,13 @@ h3 { font-size: 17px; font-weight: 600; margin: 26px 0 10px; }
   <div style="margin-top:14px"><button class="btn ghost wide danger" id="unpairBtn">Desvincular este iPhone</button></div>
   <div class="hint" id="installHint" hidden>Para abrirlo como app: toca <b>Compartir</b> y luego <b>Agregar a inicio</b>.</div>
   <div class="hint" id="fixedHint" hidden>Si el router le cambia la IP a la TV, prueba esta dirección, que no cambia: <a id="fixedLink" style="color:inherit"></a>. Ábrela ahora y guárdala si carga bien; en algunos Wi-Fi no funciona.</div>
+  <p class="lead" id="version" style="font-size:13px;margin-top:14px;text-align:center"></p>
 </main>
 
 <nav class="tabs" id="tabs" role="tablist" hidden>
   <button role="tab" data-tab="control" aria-selected="true"><svg class="i"><use href="#i-remote"/></svg>Control</button>
   <button role="tab" data-tab="apps" aria-selected="false"><svg class="i"><use href="#i-apps"/></svg>Apps</button>
-  <button role="tab" data-tab="settings" aria-selected="false"><svg class="i"><use href="#i-sliders"/></svg>Ajustes</button>
+  <button role="tab" data-tab="settings" aria-selected="false"><svg class="i"><use href="#i-sliders"/></svg>Ajustes<span class="new" id="updateDot" hidden></span></button>
 </nav>
 
 <div class="scrim" id="scrim" hidden></div>
@@ -496,6 +502,42 @@ function showFixedAddress(host) {
   if (!other) return;
   setText('fixedLink', host);
   $('fixedLink').href = 'http://' + host + '/#m=' + credHash();
+}
+
+/* ---------- Versión nueva ---------- */
+/* La TV no sale a internet: pregunta el celular, una vez al día, y solo lee el número de la última versión. */
+const RELEASE = 'https://api.github.com/repos/MLinesCode/slimtv/releases/latest', DAY = 86400000;
+let latest = null, asking = false;
+try { latest = JSON.parse(localStorage.getItem(STORE + '-version')); } catch (e) {}
+if (!latest || typeof latest !== 'object') latest = { next: 0, tag: '', seen: '' };
+const versionOf = (v) => { const m = /^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(v || ''); return m && m.slice(1).map(Number); };
+function isNewer(a, b) {
+  const x = versionOf(a), y = versionOf(b);
+  if (!x || !y) return false;
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+function saveLatest() { try { localStorage.setItem(STORE + '-version', JSON.stringify(latest)); } catch (e) {} }
+function showVersion(current) {
+  if (!current) return;
+  setText('version', 'SlimTV ' + current);
+  const newer = isNewer(latest.tag, current);
+  $('updateHint').hidden = !newer;
+  if (newer) setText('updateTag', latest.tag.replace(/^v/, ''));
+  if (newer && !$('tab-settings').hidden && latest.seen !== latest.tag) { latest.seen = latest.tag; saveLatest(); }
+  $('updateDot').hidden = !newer || latest.seen === latest.tag;
+  // next puede quedar lejísimos si cambió la hora del celular: nunca se espera más de un día.
+  if (!asking && !(latest.next > Date.now() && latest.next <= Date.now() + DAY)) askLatest();
+}
+async function askLatest() {
+  asking = true;
+  latest.next = Date.now() + DAY / 24; // si falla (sin internet), otra vez en una hora
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 10000);
+  try {
+    const r = await fetch(RELEASE, { credentials: 'omit', signal: stop.signal });
+    const tag = r.ok ? (await r.json()).tag_name : '';
+    if (versionOf(tag)) { latest.tag = tag; latest.next = Date.now() + DAY; }
+  } catch (e) {} finally { clearTimeout(timer); asking = false; saveLatest(); }
 }
 
 /* ---------- API firmada ---------- */
@@ -632,6 +674,7 @@ function fmt(ms) {
 }
 function render(s) {
   showFixedAddress(s.host);
+  showVersion(s.version);
   setText('tvName', s.tv || 'TV');
   if (cred.tv !== s.tv) { cred.tv = s.tv; saveCred(); }
   const app = s.app;

@@ -24,6 +24,7 @@ public class JSONObject {
     public int optInt(String k, int d) { return (int) optLong(k, d); }
     public long optLong(String k, long d) { Object v = map.get(k); return v instanceof Number ? ((Number) v).longValue() : d; }
     public boolean optBoolean(String k) { return Boolean.TRUE.equals(map.get(k)); }
+    public JSONObject getJSONObject(String k) { return (JSONObject) map.get(k); }
     public JSONArray getJSONArray(String k) throws JSONException {
         Object v = map.get(k);
         if (v instanceof JSONArray) return (JSONArray) v;

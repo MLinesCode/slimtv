@@ -90,6 +90,8 @@ import javax.crypto.spec.SecretKeySpec;
 final class Remote {
     static final int PORT = 8765;
     private static final long PAIR_MS = 3 * 60_000, SKEW_MS = 90_000;
+    /** Lo consulta el celular, no la TV: el panel avisa si hay una versión nueva. */
+    private static final String RELEASE = "https://api.github.com/repos/MLinesCode/slimtv/releases/latest";
     private static final int MAX_BODY = 16 * 1024, KEEP_ALIVE_MS = 8_000;
     // Compiladas una vez: el celular pregunta el estado cada segundo.
     private static final Pattern HOST = Pattern.compile(
@@ -116,6 +118,7 @@ final class Remote {
         @Override protected int sizeOf(String k, byte[] v) { return v.length; }
     };
 
+    private String version;
     private String pairCode;
     private long pairUntil;
     private int pairTries;
@@ -438,7 +441,8 @@ final class Remote {
 
     private JSONObject state() throws JSONException {
         JSONObject o = new JSONObject();
-        o.put("tv", tvName()).put("host", fixedHost()).put("time", System.currentTimeMillis()).put("keys", keysJson());
+        o.put("tv", tvName()).put("host", fixedHost()).put("version", version())
+                .put("time", System.currentTimeMillis()).put("keys", keysJson());
 
         AudioManager am = ctx.getSystemService(AudioManager.class);
         o.put("volume", new JSONObject()
@@ -684,6 +688,17 @@ final class Remote {
         return n.isEmpty() ? "Sala" : n;
     }
 
+    private synchronized String version() {
+        if (version == null) {
+            try {
+                version = String.valueOf(ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName);
+            } catch (PackageManager.NameNotFoundException e) {
+                version = "";
+            }
+        }
+        return version;
+    }
+
     // ---------- Apps e imágenes ----------
 
     private List<ResolveInfo> leanbackApps() {
@@ -827,7 +842,7 @@ final class Remote {
         Response res = new Response(200, "text/html; charset=utf-8", gzip ? pageGz : page).cache("no-cache")
                 .header("ETag", pageTag)
                 .header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
-                        + "style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; "
+                        + "style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' " + RELEASE + "; "
                         + "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
         if (gzip) res.header("Content-Encoding", "gzip");
         return res;

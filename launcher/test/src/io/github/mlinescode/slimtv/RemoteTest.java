@@ -183,6 +183,16 @@ final class RemoteTest {
             eq(200, tv.call("GET", "/api/devices", "").status);
         });
 
+        test("el estado dice la versión, el volumen y la memoria", () -> {
+            Tv tv = new Tv().paired();
+            Reply r = tv.call("GET", "/api/state", "");
+            eq(200, r.status);
+            eq("1.2.3", r.json.optString("version"));
+            eq(7, r.json.getJSONObject("volume").optInt("level"));
+            eq(903, r.json.getJSONObject("ram").optInt("total"));
+            yes(!tv.http("GET", "/api/hello", "", "").json.has("version"), "sin vincular no se dice la versión");
+        });
+
         test("un celular quitado deja de entrar", () -> {
             Tv tv = new Tv().paired();
             eq("400 id", tv.call("POST", "/api/devices/remove", "{\"id\":\"../x\"}").error());
