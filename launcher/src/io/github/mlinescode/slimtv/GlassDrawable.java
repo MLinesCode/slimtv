@@ -8,6 +8,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -17,16 +19,16 @@ import android.view.View;
 /**
  * Vidrio esmerilado barato. Android 11 no puede desenfocar en vivo (eso llegó en Android 12),
  * así que dibuja el recorte de una copia del fondo ya desenfocada (160×90 px) que prepara
- * WallpaperView. Encima: tinte, brillo superior y borde fino. Solo para paneles que no se mueven.
+ * WallpaperView, con el tinte aplicado en la misma pasada (filtro de color). Encima: brillo superior
+ * y borde fino. Solo para paneles que no se mueven.
  */
 public class GlassDrawable extends Drawable {
     private final View host;
     private final WallpaperView wallpaper;
     private final float radius;
-    private int tintAlpha;
+    private int tint;
     private final Paint blurA = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint blurB = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix matrix = new Matrix();
@@ -39,8 +41,7 @@ public class GlassDrawable extends Drawable {
         this.host = host;
         this.wallpaper = wallpaper;
         this.radius = radius;
-        this.tintAlpha = tint >>> 24;
-        fill.setColor(tint);
+        applyTint(tint);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(strokeWidth);
         stroke.setColor(Color.WHITE_EDGE);
@@ -51,22 +52,31 @@ public class GlassDrawable extends Drawable {
         if (rect.isEmpty()) return;
         host.getLocationInWindow(loc);
         shaderA = layer(blurA, wallpaper.blurCurrent(), shaderA, 255);
-        if (shaderA != null) c.drawRoundRect(rect, radius, radius, blurA);
+        if (shaderA != null) panel(c, blurA);
         Bitmap next = wallpaper.blurNext();
         if (next != null) {
             shaderB = layer(blurB, next, shaderB, Math.round(wallpaper.fade() * 255));
-            c.drawRoundRect(rect, radius, radius, blurB);
+            panel(c, blurB);
         }
 
-        fill.setAlpha(tintAlpha * alpha / 255);
-        c.drawRoundRect(rect, radius, radius, fill);
-        sheen.setAlpha(alpha);
-        c.drawRoundRect(rect, radius, radius, sheen);
+        // El brillo solo existe en la franja de arriba: no se pinta el resto del panel con transparente.
+        if (radius > 0) {
+            sheen.setAlpha(alpha);
+            c.save();
+            c.clipRect(rect.left, rect.top, rect.right, Math.min(rect.bottom, rect.top + radius * 3));
+            c.drawRoundRect(rect, radius, radius, sheen);
+            c.restore();
+        }
 
         if (stroke.getStrokeWidth() <= 0) return; // ancho 0 en Android = línea de 1 px
         float h = stroke.getStrokeWidth() / 2f;
         stroke.setAlpha((Color.WHITE_EDGE >>> 24) * alpha / 255);
         c.drawRoundRect(rect.left + h, rect.top + h, rect.right - h, rect.bottom - h, radius, radius, stroke);
+    }
+
+    private void panel(Canvas c, Paint p) {
+        if (radius > 0) c.drawRoundRect(rect, radius, radius, p);
+        else c.drawRect(rect, p);
     }
 
     /** Prepara el shader que estira el bitmap pequeño a pantalla completa, desplazado a este panel. */
@@ -88,9 +98,16 @@ public class GlassDrawable extends Drawable {
 
     /** Cambia el tinte (color con alfa). Se redibuja una sola vez, no por cuadro. */
     public void setTint(int tint) {
-        tintAlpha = tint >>> 24;
-        fill.setColor(tint);
+        if (tint == this.tint) return;
+        applyTint(tint);
         host.invalidate();
+    }
+
+    private void applyTint(int tint) {
+        this.tint = tint;
+        PorterDuffColorFilter f = new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_ATOP);
+        blurA.setColorFilter(f);
+        blurB.setColorFilter(f);
     }
 
     /** Lo llama WallpaperView cuando cambia el fondo o durante el fundido. */

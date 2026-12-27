@@ -18,17 +18,13 @@ import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Random;
 
 /**
@@ -39,7 +35,6 @@ import java.util.Random;
 public class Screensaver extends DreamService {
     private static final long MOVE_MS = 90_000;
     private static final long WATCHED_MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000;
-    private static final Locale ES = new Locale("es", "MX");
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -51,6 +46,8 @@ public class Screensaver extends DreamService {
     private LinearLayout block, panel;
     private TextView clock, date;
     private MediaSessionManager msm;
+    private final List<String[]> rows = new ArrayList<>();
+    private String shown;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -84,13 +81,10 @@ public class Screensaver extends DreamService {
         setFullscreen(true);
 
         root = new FrameLayout(this);
-        wallpaper = new WallpaperView(this);
+        wallpaper = new WallpaperView(this, new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x22000000, 0x00000000, 0x55000000}));
         wallpaper.setRotateMs(getResources().getInteger(R.integer.screensaver_minutes) * 60_000L);
         root.addView(wallpaper, new FrameLayout.LayoutParams(MATCH, MATCH));
-        View shade = new View(this);
-        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x22000000, 0x00000000, 0x55000000}));
-        root.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -132,7 +126,7 @@ public class Screensaver extends DreamService {
         block.setAlpha(0f);
         block.post(() -> {
             place(false);
-            block.animate().alpha(1f).setDuration(1500).setInterpolator(new DecelerateInterpolator()).withLayer().start();
+            block.animate().alpha(1f).setDuration(1500).setInterpolator(Util.DECELERATE).withLayer().start();
         });
         handler.postDelayed(move, MOVE_MS);
     }
@@ -178,27 +172,23 @@ public class Screensaver extends DreamService {
     private void updateClock() {
         Date now = new Date();
         clock.setText(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", now));
-        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String greet = h < 6 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
-        String d = new SimpleDateFormat("EEEE d 'de' MMMM", ES).format(now);
-        date.setText(Character.toUpperCase(d.charAt(0)) + d.substring(1) + "  ·  " + greet);
+        date.setText(Util.dateLine(now, ""));
     }
 
     private void refreshInfo() {
         if (panel == null) return;
-        panel.removeAllViews();
+        rows.clear();
         String playingPkg = null;
 
         // 1. Lo que suena ahora (con la TV inactiva, es música o audio de fondo: Spotify, YouTube…)
         for (MediaController c : watched) {
-            PlaybackState s = c.getPlaybackState();
             MediaMetadata m = c.getMetadata();
-            if (s == null || s.getState() != PlaybackState.STATE_PLAYING || m == null) continue;
-            String title = text(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
+            if (!Util.isPlaying(c.getPlaybackState()) || m == null) continue;
+            String title = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
             if (TextUtils.isEmpty(title)) continue;
-            String artist = text(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST);
+            String artist = Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST);
             playingPkg = c.getPackageName();
-            addRow("SONANDO AHORA", title, join(artist, label(playingPkg)));
+            row("SONANDO AHORA", title, join(artist, label(playingPkg)));
             break;
         }
 
@@ -212,15 +202,26 @@ public class Screensaver extends DreamService {
         if (last != null) {
             String left = last.duration > 0 && last.position > 0
                     ? "Quedan " + Math.max(1, (last.duration - last.position) / 60_000) + " min" : null;
-            addRow("SEGUÍAS VIENDO", last.title, join(TextUtils.isEmpty(last.subtitle) ? null : last.subtitle,
+            row("SEGUÍAS VIENDO", last.title, join(TextUtils.isEmpty(last.subtitle) ? null : last.subtitle,
                     join(label(last.pkg), left)));
         }
 
         // 3. Sin internet
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        if (cm.getActiveNetwork() == null) addRow("SIN INTERNET", "Revisa el Wi-Fi", null);
+        if (cm.getActiveNetwork() == null) row("SIN INTERNET", "Revisa el Wi-Fi", null);
 
-        panel.setVisibility(panel.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        // Las apps avisan de su avance muy seguido: el panel solo se rehace si cambió lo que dice.
+        StringBuilder key = new StringBuilder();
+        for (String[] r : rows) key.append(TextUtils.join("\n", r)).append('\n');
+        if (key.toString().equals(shown)) return;
+        shown = key.toString();
+        panel.removeAllViews();
+        for (String[] r : rows) addRow(r[0], r[1], r[2]);
+        panel.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void row(String kicker, String title, String meta) {
+        rows.add(new String[]{kicker, title, meta});
     }
 
     private void addRow(String kicker, String title, String meta) {
@@ -264,14 +265,6 @@ public class Screensaver extends DreamService {
         if (TextUtils.isEmpty(a)) return b;
         if (TextUtils.isEmpty(b)) return a;
         return a + "  ·  " + b;
-    }
-
-    private static String text(MediaMetadata m, String... keys) {
-        for (String k : keys) {
-            CharSequence v = m.getText(k);
-            if (!TextUtils.isEmpty(v)) return v.toString().trim();
-        }
-        return null;
     }
 
     private TextView text(float sp, String family) {

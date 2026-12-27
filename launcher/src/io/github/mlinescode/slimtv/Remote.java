@@ -66,6 +66,7 @@ import java.util.Set;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
 import javax.crypto.Mac;
@@ -89,6 +90,11 @@ final class Remote {
     static final int PORT = 8765;
     private static final long PAIR_MS = 3 * 60_000, SKEW_MS = 90_000;
     private static final int MAX_BODY = 16 * 1024, KEEP_ALIVE_MS = 8_000;
+    // Compiladas una vez: el celular pregunta el estado cada segundo.
+    private static final Pattern HOST = Pattern.compile(
+            "(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?|localhost(:\\d+)?|\\[[0-9a-fA-F:.%]+\\](:\\d+)?");
+    private static final Pattern AUTH = Pattern.compile("([0-9a-f]{16})\\.([^.]*)\\.([0-9a-f]{16,64})\\.([0-9a-f]{64})");
+    private static final Pattern PACKAGE = Pattern.compile("[A-Za-z0-9_.]{1,200}");
 
     interface PairListener { void paired(String name); }
 
@@ -221,7 +227,7 @@ final class Remote {
 
     private Response handle(Request r, String ip) throws Exception {
         String host = r.header("host");
-        if (host == null || !host.matches("(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?|localhost(:\\d+)?|\\[[0-9a-fA-F:.%]+\\](:\\d+)?")) {
+        if (host == null || !HOST.matcher(host).matches()) {
             return error(421, "host");
         }
         String origin = r.header("origin");
@@ -294,9 +300,8 @@ final class Remote {
     private String authenticate(Request r) {
         String h = r.header("x-slim-auth");
         if (h == null) return "unauthorized";
+        if (!AUTH.matcher(h).matches()) return "unauthorized";
         String[] p = h.split("\\.");
-        if (p.length != 4 || !p[0].matches("[0-9a-f]{16}") || !p[2].matches("[0-9a-f]{16,64}")
-                || !p[3].matches("[0-9a-f]{64}")) return "unauthorized";
         String key = devices.getString(p[0] + "|key", null);
         if (key == null) return "unpaired";
         long ts;
@@ -309,7 +314,8 @@ final class Remote {
         }
         if (Math.abs(now - ts) > SKEW_MS) return "clock";
         synchronized (nonces) {
-            for (Iterator<Long> it = nonces.values().iterator(); it.hasNext(); ) if (it.next() < now) it.remove();
+            // Están en orden de llegada: los vencidos siempre son los primeros.
+            for (Iterator<Long> it = nonces.values().iterator(); it.hasNext() && it.next() < now; ) it.remove();
             if (nonces.containsKey(p[2])) return "replay";
             if (nonces.size() > 4096) return "slow_down";
             nonces.put(p[2], now + 2 * SKEW_MS);
@@ -447,18 +453,14 @@ final class Remote {
             JSONObject md = new JSONObject().put("pkg", c.getPackageName()).put("app", label(c.getPackageName()))
                     .put("color", hexColor(color(c.getPackageName())));
             if (m != null) {
-                md.put("title", metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE));
-                md.put("sub", metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
+                md.put("title", Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE));
+                md.put("sub", Util.metaText(m, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST,
                         MediaMetadata.METADATA_KEY_ALBUM));
                 md.put("dur", Math.max(0, m.getLong(MediaMetadata.METADATA_KEY_DURATION)));
                 md.put("art", artId(c.getPackageName(), m));
             }
             if (st != null) {
-                long pos = st.getPosition();
-                if (st.getState() == PlaybackState.STATE_PLAYING && pos >= 0) {
-                    pos += (long) ((SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime()) * st.getPlaybackSpeed());
-                }
-                md.put("playing", st.getState() == PlaybackState.STATE_PLAYING).put("pos", Math.max(0, pos))
+                md.put("playing", Util.isPlaying(st)).put("pos", Math.max(0, Util.livePosition(st)))
                         .put("seek", (st.getActions() & PlaybackState.ACTION_SEEK_TO) != 0);
             }
             o.put("media", md);
@@ -537,7 +539,7 @@ final class Remote {
         PlaybackState st = c.getPlaybackState();
         switch (action) {
             case "toggle":
-                if (st != null && st.getState() == PlaybackState.STATE_PLAYING) t.pause(); else t.play();
+                if (Util.isPlaying(st)) t.pause(); else t.play();
                 return true;
             case "next": t.skipToNext(); return true;
             case "prev": t.skipToPrevious(); return true;
@@ -548,9 +550,7 @@ final class Remote {
             case "back10":
             case "fwd30": {
                 if (st == null) return false;
-                long p = st.getPosition() + (long) ((SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime())
-                        * (st.getState() == PlaybackState.STATE_PLAYING ? st.getPlaybackSpeed() : 0));
-                t.seekTo(Math.max(0, p + (action.equals("fwd30") ? 30_000 : -10_000)));
+                t.seekTo(Math.max(0, Util.livePosition(st) + (action.equals("fwd30") ? 30_000 : -10_000)));
                 return true;
             }
             default: return false;
@@ -585,7 +585,7 @@ final class Remote {
                 }
                 break;
             default:
-                if (!pkg.matches("[A-Za-z0-9_.]{1,200}")) return false;
+                if (!PACKAGE.matcher(pkg).matches()) return false;
                 PackageManager pm = ctx.getPackageManager();
                 i = pm.getLeanbackLaunchIntentForPackage(pkg);
                 if (i == null) i = pm.getLaunchIntentForPackage(pkg);
@@ -624,7 +624,7 @@ final class Remote {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < a.length() && out.size() < 60; i++) {
             String p = a.getString(i);
-            if (p.matches("[A-Za-z0-9_.]{1,200}") && !out.contains(p)) out.add(p);
+            if (PACKAGE.matcher(p).matches() && !out.contains(p)) out.add(p);
         }
         return out;
     }
@@ -721,7 +721,7 @@ final class Remote {
     }
 
     private Response icon(String pkg) throws Exception {
-        if (pkg == null || !pkg.matches("[A-Za-z0-9_.]{1,200}")) return error(400, "pkg");
+        if (pkg == null || !PACKAGE.matcher(pkg).matches()) return error(400, "pkg");
         byte[] png = icons.get(pkg);
         if (png == null) {
             Drawable d = banner(pkg);
@@ -732,7 +732,7 @@ final class Remote {
             }
             int w = isBanner ? 320 : 160, h = isBanner ? 180 : 160;
             Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Drawable c = d.getConstantState() != null ? d.getConstantState().newDrawable().mutate() : d;
+            Drawable c = Util.copy(d);
             c.setBounds(0, 0, w, h);
             c.draw(new Canvas(b));
             ByteArrayOutputStream o = new ByteArrayOutputStream();
@@ -771,14 +771,11 @@ final class Remote {
 
     /** Identificador de la carátula actual; el panel la pide de nuevo solo cuando cambia. */
     private synchronized String artId(String pkg, MediaMetadata m) {
-        Bitmap b = null;
-        for (String k : new String[]{MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART,
-                MediaMetadata.METADATA_KEY_DISPLAY_ICON}) {
-            if ((b = m.getBitmap(k)) != null) break;
-        }
+        Bitmap b = Util.metaBitmap(m, MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART,
+                MediaMetadata.METADATA_KEY_DISPLAY_ICON);
         String uri = null;
         if (b == null) {
-            uri = metaText(m, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI,
+            uri = Util.metaText(m, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI,
                     MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
             if (uri != null) b = NowPlaying.loadPoster(ctx, uri, 360);
         }
@@ -799,14 +796,6 @@ final class Remote {
     private synchronized Response artResponse() {
         if (art == null) return error(404, "no_art");
         return new Response(200, "image/jpeg", art).cache("private, max-age=3600");
-    }
-
-    private static String metaText(MediaMetadata m, String... keys) {
-        for (String k : keys) {
-            CharSequence v = m.getText(k);
-            if (!TextUtils.isEmpty(v)) return v.toString().trim();
-        }
-        return null;
     }
 
     // ---------- Panel ----------

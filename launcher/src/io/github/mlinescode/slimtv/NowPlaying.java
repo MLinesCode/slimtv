@@ -79,14 +79,14 @@ final class NowPlaying {
         if (b == null) return null;
         File dir = new File(ctx.getFilesDir(), "art");
         dir.mkdirs();
-        File[] old = dir.listFiles((d, n) -> n.startsWith(pkg + "_"));
-        if (old != null) for (File o : old) o.delete();
         File f = new File(dir, pkg + "_" + Long.toHexString(System.currentTimeMillis()) + ".jpg");
         try (FileOutputStream out = new FileOutputStream(f)) {
             int w = Math.min(352, b.getWidth());
             Bitmap small = Bitmap.createScaledBitmap(b, w, Math.max(1, b.getHeight() * w / b.getWidth()), true);
             small.compress(Bitmap.CompressFormat.JPEG, 85, out);
             if (small != b) small.recycle();
+            File[] old = dir.listFiles((d, n) -> n.startsWith(pkg + "_") && !n.equals(f.getName()));
+            if (old != null) for (File o : old) o.delete();
             return Uri.fromFile(f).toString();
         } catch (Exception e) {
             return null;

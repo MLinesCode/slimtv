@@ -44,4 +44,6 @@ pwsh scripts/restrict-background.ps1
   Netflix y Prime Video no publican el título.
 - **YouTube Music:** la app propia de esta TV solo abre YouTube, que se pausa al salir. Por eso no está en `music_apps`.
 - **GPU:** un degradado radial grande detrás de la barra costaba ~15 ms por cuadro (bajaba a ~45 fps).
-  El vidrio con la copia desenfocada de 160×90 no cuesta nada medible.
+  Cada capa a pantalla completa cuenta: "Todas las apps" se dibujaba encima del inicio entero y tiraba
+  ~50 % de los cuadros al navegar. Hornear los degradados en el paisaje, teñir el vidrio en la misma
+  pasada y no dibujar el inicio mientras queda tapado lo dejó en 0 % (mediana de 15–18 ms a 5 ms).
