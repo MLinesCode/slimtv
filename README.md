@@ -223,7 +223,7 @@ Los colores de los paisajes están en `SCENES`, dentro de [`WallpaperView.java`]
 
 | Script | Qué hace |
 |---|---|
-| `connect.ps1` | Conecta por Wi-Fi y guarda la IP |
+| `connect.ps1` | Conecta por Wi-Fi y recuerda la TV. Con SlimTV ya instalado, `-Ip` es opcional: la busca en tu red |
 | `diagnose.ps1` | Top de procesos por RAM, apps y launcher; respalda el estado original en `state/` |
 | `debloat.ps1` | Desactiva los paquetes de una lista (con `-DryRun` para revisar) |
 | `restrict-background.ps1` | Quita el permiso de segundo plano a las apps de usuario (menos las de música) |
@@ -238,7 +238,9 @@ Los colores de los paisajes están en `SCENES`, dentro de [`WallpaperView.java`]
 - **Lista de protegidos:** los scripts se niegan a tocar Google Play Services, Play Store, SystemUI,
   Ajustes, el sintonizador, las entradas HDMI ni el control remoto, aunque estén en una lista
   (ver `$Protected` en [`scripts/common.ps1`](scripts/common.ps1)).
-- **Todo queda registrado** en `state/<tv>/`, que es lo que `restore.ps1` usa para deshacer.
+- **Todo queda registrado** en `state/<tv>/`, que es lo que `restore.ps1` usa para deshacer. Va por TV y no por IP,
+  así que un cambio de IP no pierde el registro.
+- **Si la IP cambia**, los scripts buscan la TV en tu red y comprueban que sea la misma antes de tocar nada.
 - **Sin root, sin desbloquear el bootloader, sin tocar el firmware.**
 - **Control remoto:**
   - Solo responde a dispositivos de tu red local y solo si se le habla por IP o por su nombre `.local` (bloquea el «DNS rebinding»).

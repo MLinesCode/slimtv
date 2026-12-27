@@ -35,7 +35,7 @@ Write-Host "  [animaciones] 1.0"
 $saver = Join-Path $dir "screensaver.txt"
 if (-not $KeepLauncher -and (Test-Path $saver)) {
     $prev = (Get-Content $saver -Raw).Trim()
-    if ($prev -and $prev -ne "null") {
+    if ($prev -and $prev -ne "null" -and $prev -notlike "io.github.mlinescode.slimtv/*") {
         Invoke-Tv $dev shell settings put secure screensaver_components $prev | Out-Null
     } else {
         Invoke-Tv $dev shell settings delete secure screensaver_components | Out-Null
@@ -52,5 +52,6 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 if ($KeepLauncher) { $saver = $null }
 foreach ($f in $disabled, $bg, $saver) { if ($f -and (Test-Path $f)) { Rename-Item $f "$(Split-Path $f -Leaf).restored-$stamp" } }
 Invoke-Tv $dev shell input keyevent HOME | Out-Null
+Show-OrphanState
 Write-Host ""
 Write-Host "Listo: la TV quedó como venía de fábrica (el respaldo original sigue en state/)." -ForegroundColor Green

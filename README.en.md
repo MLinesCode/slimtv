@@ -136,7 +136,8 @@ pwsh scripts/restrict-background.ps1
 - Packages are disabled with `pm disable-user` (reverted with `pm enable`). Nothing is uninstalled.
 - The scripts refuse to touch Play Services, Play Store, SystemUI, Settings, the tuner, HDMI inputs and the remote
   (`$Protected` in [`scripts/common.ps1`](scripts/common.ps1)).
-- Every change is logged in `state/<tv>/`, which is what `restore.ps1` uses to undo it (including the original screensaver).
+- If the TV's IP changes, the scripts look for it on your network and check it is the same TV before touching anything.
+- Every change is logged in `state/<tv>/` (per TV, not per IP), which is what `restore.ps1` uses to undo it (including the original screensaver).
 - `restrict-background.ps1` skips the music apps in `config.xml`: Spotify must keep playing after you leave it.
 - **Remote:** answers only devices on your local network and only when addressed by IP or by its `.local` name (blocks DNS rebinding);
   pairing requires the code shown on the TV (3 minutes, 5 tries); afterwards every request is signed with
