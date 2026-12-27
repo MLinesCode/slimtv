@@ -80,6 +80,10 @@ router. The TV also has a name that never changes, like `slimtv-3f9a.local:8765`
 settings; opening it from there keeps the pairing. Try it before saving it: some Wi-Fi networks, especially with
 repeaters or mesh, drop the messages it needs.
 
+**New version notice:** when a release comes out, a dot shows on the panel's settings tab, with a download link. The
+phone asks GitHub directly, at most once a day; GitHub sees your home's public IP and the panel's local address. The
+TV itself never goes online.
+
 | On the TV: pairing code | On the iPhone, without camera |
 |---|---|
 | ![QR and 6 digits on the TV](docs/img/control-tv-vincular.png) | <img src="docs/img/control-celular-vincular.png" alt="Typing the code on the iPhone" width="220"> |
