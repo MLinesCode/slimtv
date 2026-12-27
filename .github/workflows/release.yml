@@ -40,6 +40,10 @@ jobs:
           }
           ./scripts/build.ps1
 
+      - name: Probar
+        shell: pwsh
+        run: ./scripts/test.ps1
+
       - uses: actions/upload-artifact@v4
         with:
           name: slimtv-apk

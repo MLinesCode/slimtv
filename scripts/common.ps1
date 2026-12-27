@@ -72,8 +72,9 @@ function Get-TvId([string]$Device) {
 
 # Pregunta a una IP si es una TV con SlimTV. No usa adb: así no le sale ningún aviso a otro equipo.
 function Get-SlimTv([string]$Ip) {
+    $direct = if ($PSVersionTable.PSVersion.Major -ge 6) { @{ NoProxy = $true } } else { @{ UseBasicParsing = $true } }
     try {
-        $h = Invoke-RestMethod "http://${Ip}:8765/api/hello" -TimeoutSec 3 -NoProxy -MaximumRedirection 0
+        $h = Invoke-RestMethod "http://${Ip}:8765/api/hello" -TimeoutSec 3 -MaximumRedirection 0 @direct
     } catch { return $null }
     if ($h.name -ne "SlimTV") { return $null }
     $name = if ("$($h.host)" -match "^(slimtv-[0-9a-f]{4}\.local)(:\d+)?$") { $Matches[1] } else { "" }

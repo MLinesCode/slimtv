@@ -46,7 +46,9 @@ $sources = Get-ChildItem -Recurse "$src/src", "$out/gen" -Filter *.java | ForEac
 if ($LASTEXITCODE) { throw "javac falló" }
 
 $classes = Get-ChildItem -Recurse "$out/classes" -Filter *.class | ForEach-Object FullName
-& $d8 --release --min-api 26 --lib $jar --output "$out/dex" @classes
+# La lista va en un archivo: en Windows, con una ruta larga, no cabe en la línea de comandos.
+Set-Content "$out/classes.txt" $classes
+& $d8 --release --min-api 26 --lib $jar --output "$out/dex" "@$out/classes.txt"
 if ($LASTEXITCODE) { throw "d8 falló" }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
